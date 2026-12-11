@@ -18,7 +18,7 @@ The first version of What's Left ranked people by plain similarity: the more ans
 - **Dyrenforth et al. (2010)**, three large national samples: personality similarity explained less than 0.5% of relationship satisfaction. A person's own traits mattered more, and so did their partner's traits, especially agreeableness, conscientiousness and emotional stability. ([JPSP](https://pubmed.ncbi.nlm.nih.gov/20718544/))
 - **Montoya, Horton & Kirchner (2008)**, meta-analysis of 313 studies: actual similarity predicts attraction when people first meet, but not in established relationships. *Perceived* similarity matters at every stage. ([J. Social & Personal Relationships](https://journals.sagepub.com/doi/10.1177/0265407512452989))
 
-**What this means for us:** values, faith, politics, children and what you want from dating get the most weight. Interests and day-to-day personality questions get less weight than before.
+**What this means for us:** values, politics and what you want from dating get the most weight. Faith, age and children aren't asked: everyone using the app is Christian, under thirty and without children, so those questions wouldn't tell anyone apart. Interests and day-to-day personality questions get less weight than before.
 
 ### 3. A few things work best as complements.
 
@@ -45,7 +45,7 @@ The first version of What's Left ranked people by plain similarity: the more ans
 
 - **Jonason et al. (2015)**, six studies: people weigh a dealbreaker more heavily than an equally sized dealmaker, and they apply more dealbreakers to long-term relationships. ([PSPB](https://ink.library.smu.edu.sg/soss_research/1771/), [summary](https://www.psypost.org/psychologists-discover-common-relationship-dealbreakers/))
 
-**What this means for us:** two questions are dealbreakers, relationship intent and children. A clear clash (serious vs casual; wants kids vs doesn't) multiplies the whole score by 0.4. The person sinks down the list, but isn't hidden: people change their minds, and our questions are blunt.
+**What this means for us:** relationship intent is a dealbreaker. A clear clash (serious vs casual) multiplies the whole score by 0.4. The person sinks down the list, but isn't hidden: people change their minds, and our questions are blunt.
 
 ### 7. Lifestyle gaps that predict trouble.
 
@@ -67,14 +67,14 @@ Each question declares a rule:
 | Rule | Used for | How it scores |
 | --- | --- | --- |
 | `same` | core value, Saturday, topic, humour | 1 if identical, else 0 (topic gets 0.6 when both are novelty-seekers) |
-| `near` | faith, drinking, money, tidiness, sleep, social energy, texting, space, affection, family, novelty | 1 minus the distance on the 5-point scale |
-| `matrix` | intent, children, conflict style, making up, politics, relationship beliefs | a symmetric table of how well each pair of answers fits |
+| `near` | drinking, money, tidiness, sleep, social energy, texting, space, affection, family, novelty | 1 minus the distance on the 5-point scale |
+| `matrix` | intent, conflict style, making up, politics, relationship beliefs | a symmetric table of how well each pair of answers fits |
 | `complement` | who leads plans | best when the two answers balance out |
 | `attachment` | worry and leaning | anxiety × avoidance cross-penalty |
 
 `score = weighted average of the fits × 0.4 for each dealbreaker clash`, from 0 to 100. Only questions both people have answered count, so scores shift as new questions drop.
 
-Weights: intent and children 3; core value, conflict style and faith 2; leading, novelty, making up, politics, drinking and relationship beliefs 1.5; the two attachment questions and money 1.25; everything else 1, and topic 0.75.
+Weights: intent 3; core value and conflict style 2; leading, novelty, making up, politics, drinking and relationship beliefs 1.5; the two attachment questions and money 1.25; everything else 1, and topic 0.75.
 
 Each match also returns:
 - **Why you matched**: up to four of the strongest fits, shown on their profile and in the chat intro.

@@ -36,12 +36,11 @@ test('hides emails, phone numbers and handles', () => {
 });
 
 const person = (id, gender, answers) => ({ id, gender, answers });
-// A sensible baseline: wants something serious, open to kids, calm in a fight,
+// A sensible baseline: wants something serious, calm in a fight,
 // middling on every scale. Tests change one thing at a time from here.
 function base(over = {}) {
   const a = {};
   for (const q of QUESTIONS) a[q.id] = q.type === 'scale' ? 2 : 0;
-  a.kids = 1;
   return { ...a, ...over };
 }
 
@@ -64,11 +63,15 @@ test('every question has a valid scoring rule', () => {
 });
 
 test('a clash on a dealbreaker sinks the score, but does not hide the person', () => {
-  const me = person('me', 'woman', base({ kids: 0 }));
-  const same = score(me, person('a', 'man', base({ kids: 0 })));
-  const clash = compatibility(me, person('b', 'man', base({ kids: 2 })));
+  const me = person('me', 'woman', base({ intent: 0 }));
+  const same = score(me, person('a', 'man', base({ intent: 0 })));
+  const clash = compatibility(me, person('b', 'man', base({ intent: 2 })));
   assert.ok(clash.score > 0 && clash.score < same / 2, `${clash.score} vs ${same}`);
-  assert.ok(clash.watch.includes(BY_ID.get('kids').watch));
+  assert.ok(clash.watch.includes(BY_ID.get('intent').watch));
+});
+
+test('faith, age and children are not asked', () => {
+  for (const id of ['kids', 'faith', 'age']) assert.ok(!BY_ID.has(id), id);
 });
 
 test('two leaders fit worse than a leader and a follower', () => {
