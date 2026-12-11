@@ -39,7 +39,7 @@ Settings (environment variables):
 The repo includes a `render.yaml` blueprint.
 
 1. Sign in at [render.com](https://render.com) with GitHub, and give Render access to this repository.
-2. Choose **New > Blueprint**, pick this repository and the branch to deploy, then **Apply**.
+2. Choose **New > Blueprint**, pick this repository, then **Apply**. It deploys from `main`, and redeploys on every push to `main`.
 3. When the build finishes, Render gives you a public `onrender.com` link.
 
 The blueprint sets `DEMO_USERS=12` and `ROUND_MINUTES=1440`, so a visitor has people to talk to and a new question every 48 minutes. Change or remove them under the service's **Environment** tab.
