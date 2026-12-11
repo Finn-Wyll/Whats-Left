@@ -5,6 +5,8 @@ services:
     name: whats-left
     runtime: node
     plan: free
+    # Same area as the Neon database (AWS us-east-1), so saves are quick.
+    region: virginia
     branch: main
     autoDeploy: true
     buildCommand: npm ci
