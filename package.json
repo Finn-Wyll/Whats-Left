@@ -1,0 +1,23 @@
+{
+  "name": "whats-left",
+  "version": "1.0.0",
+  "description": "Anonymous dating rounds: talk first, names later.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "demo": "ROUND_MINUTES=6 DEMO_USERS=12 DATA_FILE=data/demo.json node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Finn-Wyll/Whats-Left.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Finn-Wyll/Whats-Left/issues"
+  },
+  "homepage": "https://github.com/Finn-Wyll/Whats-Left#readme",
+  "dependencies": {
+    "@phosphor-icons/web": "^2.1.2"
+  },
+  "private": true
+}

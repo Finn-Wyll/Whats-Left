@@ -1,1 +1,48 @@
-# Whats-Left
+# What's Left
+
+Anonymous dating rounds. Talk first, names later.
+
+You answer a few questions and get your **five closest matches**. Everyone is anonymous: no photos, no names, just an alias like *Quiet Heron* and their answers. Matching pairs men with women.
+
+- **Your name is blacked out.** Type your name, a nickname, your handle, or a spaced-out or number-swapped version of any of them ("s a m", "S4m", "Sammm", "Lindi" for Lindiwe), and the other person sees a black bar. Phone numbers, emails, @handles and links are hidden too. Censoring happens on the server, and redacted text is never sent to the other person (not even its length).
+- **New questions during the round.** A round lasts 3 days. Four new questions open a third of the way through and four more at two thirds. Each answer re-ranks everyone's five. Conversations you've started stay in your Messages even if that person drops out of your five.
+- **The reveal.** When the round ends, everyone you actually talked to (both of you sent at least one message) sees your first name and handle, and you see theirs, at the same moment.
+
+## Run it
+
+Needs Node 18+.
+
+```bash
+npm install
+npm start            # http://localhost:3000, 3-day rounds
+npm run demo         # 6-minute rounds with 12 demo people who reply
+npm test
+```
+
+To try it with real people, open two browsers (or a normal and a private window), join once as a man and once as a woman, and chat.
+
+Settings (environment variables):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PORT` | `3000` | HTTP port |
+| `ROUND_MINUTES` | `4320` (3 days) | Length of a round |
+| `DEMO_USERS` | `0` | Seed this many demo people into each new round. Demo people answer randomly and send canned replies. Local testing only. |
+| `DATA_FILE` | `data/db.json` | Where state is saved |
+
+## How it's built
+
+- `server.js`: a plain Node HTTP server, with no framework. It serves the JSON API, pushes live updates over Server-Sent Events, runs the round timers and saves state to a JSON file.
+- `lib/match.js`: compatibility (man and woman only) and similarity scoring. Choice answers match when they're identical; 1-to-5 scale answers score by distance.
+- `lib/censor.js`: name and contact redaction. The browser loads the same file to warn you as you type.
+- `lib/questions.js`: the questions and when each set opens.
+- `public/`: the single-page client in vanilla JS, with spring-based motion in `spring.js` (interruptible, velocity-aware, and it respects reduced-motion settings).
+
+## Before real users
+
+This is a working prototype. Things to add before launch:
+
+- Real accounts and age verification. Today a session is a token in `localStorage`, and "18 or older" is a checkbox.
+- Reporting and blocking, plus rate limits on sign-ups and messages.
+- A real database instead of the JSON file, if you expect more than a few hundred people per round.
+- Censoring is strong but not airtight. Someone determined can still describe who they are in words.

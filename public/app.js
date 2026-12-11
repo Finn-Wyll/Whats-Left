@@ -1,0 +1,1127 @@
+import { SpringValue, project, rubberband, enter, reduceMotion } from './spring.js';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const TOKEN_KEY = 'whatsleft.token';
+
+const state = {
+  token: localStorage.getItem(TOKEN_KEY),
+  questions: [],
+  round: null,
+  me: null,
+  contacts: [],
+  activeId: null,
+  messages: {}, // contactId -> [message]
+  clockSkew: 0,
+  quoting: null, // question id being replied to
+};
+
+// ---------- API ----------
+
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch(path, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Something went wrong. Try again.'), { status: res.status, code: data.code });
+  return data;
+}
+
+const now = () => Date.now() + state.clockSkew;
+
+function applyMe(data) {
+  state.me = data.me;
+  state.round = data.round;
+  state.contacts = data.contacts;
+  state.clockSkew = data.now - Date.now();
+}
+
+// ---------- Helpers ----------
+
+const qById = (id) => state.questions.find((q) => q.id === id);
+
+function answerLabel(q, v) {
+  if (q.type === 'choice') return q.options[v];
+  return v <= 1 ? q.low : v >= 3 ? q.high : 'Somewhere in between';
+}
+
+function sameAnswer(q, a, b) {
+  if (a === undefined || b === undefined) return false;
+  return q.type === 'choice' ? a === b : answerLabel(q, a) === answerLabel(q, b);
+}
+
+// Their answers as profile cards, shared answers first.
+function profilePrompts(c) {
+  return state.questions
+    .filter((q) => c.answers?.[q.id] !== undefined)
+    .map((q) => ({ q, label: answerLabel(q, c.answers[q.id]), same: sameAnswer(q, c.answers[q.id], state.me.answers[q.id]) }))
+    .sort((x, y) => y.same - x.same || (y.q.weight || 1) - (x.q.weight || 1));
+}
+
+function partsHtml(parts) {
+  return parts
+    .map((p) => (p.t !== undefined ? esc(p.t) : `<span class="redact" role="img" aria-label="${p.r === 'name' ? 'Name hidden' : 'Contact hidden'}"></span>`))
+    .join('');
+}
+
+function auraHtml(c, cls = '') {
+  return `<span class="aura ${cls}" style="--h:${c.hue}" aria-hidden="true"><i class="ph ph-${esc(c.icon)}"></i></span>`;
+}
+
+function countdown(ms) {
+  if (ms <= 0) return '0s';
+  const s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d) return `${d}d ${String(h).padStart(2, '0')}h`;
+  if (h) return `${h}h ${String(m).padStart(2, '0')}m`;
+  return m ? `${m}m ${String(s % 60).padStart(2, '0')}s` : `${s % 60}s`;
+}
+
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+
+let toastTimer;
+function toast(text) {
+  const el = $('#toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function show(viewId) {
+  for (const id of ['landing', 'onboarding', 'app']) $('#' + id).hidden = id !== viewId;
+  window.scrollTo(0, 0);
+}
+
+// ---------- Landing: example deck ----------
+
+const SAMPLE = [
+  { alias: 'Restless Otter', icon: 'fish', hue: 18, score: 91, prompts: [['The best first date is…', 'Doing something: a gig, a class, a game'], ['A small thing that makes a day good.', 'A long talk'], ['What are you hoping to find?', 'Something serious']] },
+  { alias: 'Quiet Heron', icon: 'bird', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
+  { alias: 'Velvet Lynx', icon: 'cat', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Your natural rhythm.', 'Up past midnight'], ['The best first date is…', 'Dinner somewhere new']] },
+];
+
+function initDeck() {
+  const deck = $('#deck');
+  const order = SAMPLE.map((_, i) => i);
+  const cards = SAMPLE.map((p) => {
+    const el = document.createElement('article');
+    el.className = 'card';
+    el.setAttribute('aria-label', `${p.alias}, ${p.score}% alike`);
+    el.innerHTML = `
+      <div class="card-top">${auraHtml(p, 'lg')}<div class="min-w-0"><div class="alias">${esc(p.alias)}</div><div class="muted small">Anonymous until the reveal</div></div><span class="score">${p.score}%</span></div>
+      <div class="card-prompts">${p.prompts.map(([q, a]) => `<div class="prompt"><span class="q">${esc(q)}</span><span class="a">${esc(a)}</span></div>`).join('')}</div>
+      <div class="card-foot"><i class="ph ph-lock-simple" aria-hidden="true"></i> Name <span class="redact" aria-hidden="true"></span></div>`;
+    deck.appendChild(el);
+    const t = { x: 0, y: 0, r: 0, s: 1 };
+    const apply = () => (el.style.transform = `translate(${t.x}px, ${t.y}px) rotate(${t.r}deg) scale(${t.s})`);
+    const spring = (k) => new SpringValue(0, (v) => ((t[k] = v), apply()));
+    return { el, x: spring('x'), y: spring('y'), r: spring('r'), s: new SpringValue(1, (v) => ((t.s = v), apply())) };
+  });
+
+  // Fanned stack: each card behind sits lower, smaller and slightly turned.
+  const slot = (i) => ({ x: 0, y: i * 18, r: i === 0 ? 0 : i % 2 ? 3.5 : -3.5, s: 1 - i * 0.05 });
+  const layout = (first = false) =>
+    order.forEach((ci, i) => {
+      const c = cards[ci];
+      const p = slot(i);
+      c.el.style.zIndex = String(10 - i);
+      c.el.setAttribute('aria-hidden', String(i !== 0));
+      for (const k of ['x', 'y', 'r', 's']) first ? c[k].jump(p[k]) : c[k].to(p[k], { response: 0.5, precision: k === 's' ? 0.0005 : 0.05 });
+    });
+  layout(true);
+
+  const sendAway = (dir, velocity = 1400) => {
+    const top = cards[order[0]];
+    top.r.to(dir * 18, { response: 0.5 });
+    top.x.to(dir * 520, {
+      velocity,
+      response: 0.45,
+      precision: 2,
+      onRest: () => {
+        order.push(order.shift());
+        layout();
+      },
+    });
+    top.y.to(-30, { response: 0.45 });
+  };
+  $('[data-action="deck-next"]').addEventListener('click', () => sendAway(1));
+
+  // Drag the top card: 1:1 tracking, release velocity decides where it goes.
+  let drag = null;
+  deck.addEventListener('pointerdown', (e) => {
+    const top = cards[order[0]];
+    if (!top.el.contains(e.target)) return;
+    deck.setPointerCapture(e.pointerId);
+    for (const k of ['x', 'y', 'r']) top[k].stop();
+    drag = { top, x0: e.clientX - top.x.value, y0: e.clientY - top.y.value, hist: [] };
+  });
+  deck.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const x = e.clientX - drag.x0;
+    const y = e.clientY - drag.y0;
+    drag.top.x.jump(x);
+    drag.top.y.jump(y * 0.4);
+    drag.top.r.jump(x * 0.05);
+    drag.hist.push([e.timeStamp, e.clientX]);
+    if (drag.hist.length > 5) drag.hist.shift();
+  });
+  const release = () => {
+    if (!drag) return;
+    const { top, hist } = drag;
+    drag = null;
+    const v = hist.length > 1 ? ((hist.at(-1)[1] - hist[0][1]) / Math.max(hist.at(-1)[0] - hist[0][0], 1)) * 1000 : 0;
+    const landing = top.x.value + project(v, 0.99);
+    if (Math.abs(landing) > 150) return sendAway(Math.sign(landing), v);
+    // Not far enough: settle back, carrying the flick's momentum (a little bounce).
+    top.x.to(0, { velocity: v, damping: 0.75, response: 0.45 });
+    top.y.to(0, { damping: 0.8, response: 0.45 });
+    top.r.to(0, { damping: 0.8, response: 0.45 });
+  };
+  deck.addEventListener('pointerup', release);
+  deck.addEventListener('pointercancel', release);
+}
+
+function initLanding() {
+  const name = $('#demo-name');
+  const msg = $('#demo-msg');
+  const out = $('#demo-out');
+  const update = () => {
+    const { parts } = Censor.censor(msg.value || ' ', [name.value]);
+    out.innerHTML = partsHtml(parts);
+  };
+  name.addEventListener('input', update);
+  msg.addEventListener('input', update);
+  update();
+  initDeck();
+
+  const live = $('#round-live');
+  api('/api/questions')
+    .then(({ questions, round }) => {
+      state.questions = questions;
+      state.round = round;
+      const next = round.drops.find((t) => t > Date.now());
+      const people = round.people === 1 ? '1 person has' : `${round.people} people have`;
+      // The copy assumes three-day rounds; describe shorter test rounds honestly.
+      const len = round.endsAt - round.startsAt;
+      if (Math.abs(len - 3 * 86400000) > 60000) {
+        $('#round .title').textContent = `Every round runs for ${countdown(len)}.`;
+        const labels = ['Start', 'A third in', 'Two thirds in', 'End'];
+        document.querySelectorAll('#round .tl-when').forEach((el, i) => (el.textContent = labels[i]));
+      }
+      live.innerHTML = `<i class="ph ph-hourglass-medium" aria-hidden="true"></i> This round: ${people} joined. ${next ? `New questions in ${countdown(next - Date.now())}.` : `Reveal in ${countdown(round.endsAt - Date.now())}.`}`;
+    })
+    .catch(() => {});
+
+  if (state.token) $('[data-action="resume"]').hidden = false;
+}
+
+// ---------- Question steps (shared by onboarding and the new-questions sheet) ----------
+
+function questionStep(q, value, onPick) {
+  const el = document.createElement('div');
+  el.className = 'step';
+  const labelId = 'q-' + q.id;
+  if (q.type === 'choice') {
+    el.innerHTML = `
+      <h2 id="${labelId}">${esc(q.prompt)}</h2>
+      <div class="options" role="radiogroup" aria-labelledby="${labelId}">
+        ${q.options.map((o, i) => `<button class="option" role="radio" aria-checked="${value === i}" data-v="${i}" aria-keyshortcuts="${i + 1}"><span>${esc(o)}</span><span class="tick" aria-hidden="true"><i class="ph ph-check"></i></span></button>`).join('')}
+      </div>`;
+  } else {
+    el.innerHTML = `
+      <h2 id="${labelId}">${esc(q.prompt)}</h2>
+      <div class="scale">
+        <div class="scale-ends" aria-hidden="true"><span>${esc(q.low)}</span><span>${esc(q.high)}</span></div>
+        <div class="scale-row" role="radiogroup" aria-labelledby="${labelId}">
+          ${[0, 1, 2, 3, 4].map((i) => `<button class="option" role="radio" aria-checked="${value === i}" aria-label="${i + 1} of 5${i === 0 ? `, ${esc(q.low)}` : i === 4 ? `, ${esc(q.high)}` : ''}" data-v="${i}" style="--i:${i}"><span class="dot"></span></button>`).join('')}
+        </div>
+      </div>`;
+  }
+  el.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-v]');
+    if (!btn) return;
+    el.querySelectorAll('[data-v]').forEach((b) => b.setAttribute('aria-checked', String(b === btn)));
+    onPick(Number(btn.dataset.v));
+  });
+  el.keyHandler = (e) => {
+    const n = Number(e.key);
+    const max = q.type === 'scale' ? 5 : q.options.length;
+    if (n >= 1 && n <= max) el.querySelector(`[data-v="${n - 1}"]`).click();
+  };
+  return el;
+}
+
+// Swap one step for another, sliding in the direction of travel.
+let currentStep = null;
+function swapStep(container, next, dir = 1) {
+  const prev = currentStep;
+  currentStep = next;
+  if (prev) prev.remove();
+  container.appendChild(next);
+  enter(next, { x: 36 * dir, y: 0, response: 0.42 });
+  const focusable = next.querySelector('input, [aria-checked="true"], .option, button');
+  if (matchMedia('(pointer: fine)').matches) focusable?.focus({ preventScroll: true });
+}
+
+// ---------- Onboarding ----------
+
+const flow = { index: 0, profile: { name: '', otherNames: '', handle: '', gender: null, adult: false }, answers: {}, steps: [] };
+const progressSpring = new SpringValue(0, (v) => ($('#progress-fill').style.transform = `scaleX(${v})`));
+
+async function startOnboarding() {
+  const data = await api('/api/questions');
+  state.questions = data.questions;
+  state.round = data.round;
+  const qs = state.questions.filter((q) => q.drop <= data.round.unlocked);
+  flow.steps = ['name', 'gender', ...qs.map((q) => q.id), 'done'];
+  flow.index = 0;
+  show('onboarding');
+  renderFlow(1);
+}
+
+function renderFlow(dir) {
+  const key = flow.steps[flow.index];
+  const total = flow.steps.length - 1;
+  progressSpring.to(Math.min(flow.index / total, 1), { response: 0.5, precision: 0.001 });
+  $('#progress').setAttribute('aria-valuenow', String(Math.round((flow.index / total) * 100)));
+  $('#progress-label').textContent = key === 'done' ? '' : `${flow.index + 1} / ${total}`;
+  const stage = $('#flow-stage');
+
+  if (key === 'name') return swapStep(stage, nameStep(), dir);
+  if (key === 'gender') return swapStep(stage, genderStep(), dir);
+  if (key === 'done') return swapStep(stage, doneStep(), dir);
+
+  const q = qById(key);
+  const step = questionStep(q, flow.answers[q.id], (v) => {
+    flow.answers[q.id] = v;
+    setTimeout(advance, reduceMotion.matches ? 0 : 240);
+  });
+  swapStep(stage, step, dir);
+}
+
+function advance() {
+  if (flow.index < flow.steps.length - 1) {
+    flow.index++;
+    renderFlow(1);
+  }
+}
+
+function back() {
+  if (flow.index === 0) return show('landing');
+  flow.index--;
+  renderFlow(-1);
+}
+
+function nameStep() {
+  const el = document.createElement('form');
+  el.className = 'step';
+  el.noValidate = true;
+  el.innerHTML = `
+    <span class="kicker">Kept secret</span>
+    <h2>First, the part nobody sees yet.</h2>
+    <p class="sub">Your name stays hidden until the round ends. Type it in a chat and it is blacked out.</p>
+    <div class="field">
+      <label for="f-name">First name</label>
+      <input class="input" id="f-name" name="given-name" autocomplete="given-name" maxlength="40" required value="${esc(flow.profile.name)}" placeholder="e.g. Lerato…" />
+    </div>
+    <div class="field">
+      <label for="f-other">Nicknames or surname <span class="muted">(optional, hidden too)</span></label>
+      <input class="input" id="f-other" name="nicknames" autocomplete="off" maxlength="120" placeholder="Separate with commas…" value="${esc(flow.profile.otherNames)}" />
+    </div>
+    <div class="field">
+      <label for="f-handle">Where they can find you after the reveal <span class="muted">(optional)</span></label>
+      <input class="input" id="f-handle" name="handle" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="40" placeholder="@yourhandle…" value="${esc(flow.profile.handle)}" />
+    </div>
+    <p class="error" role="alert"></p>
+    <div class="step-actions"><button class="btn btn-primary btn-md" type="submit">Continue <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>`;
+  el.addEventListener('submit', (e) => {
+    e.preventDefault();
+    flow.profile.name = $('#f-name', el).value.trim();
+    flow.profile.otherNames = $('#f-other', el).value.trim();
+    flow.profile.handle = $('#f-handle', el).value.trim();
+    if (!flow.profile.name) {
+      $('.error', el).textContent = 'Add your first name to continue. Nobody sees it until the reveal.';
+      $('#f-name', el).focus();
+      return;
+    }
+    advance();
+  });
+  return el;
+}
+
+function genderStep() {
+  const el = document.createElement('div');
+  el.className = 'step';
+  const g = flow.profile.gender;
+  el.innerHTML = `
+    <h2 id="g-label">I am a…</h2>
+    <p class="sub">Men are matched with women, and women with men.</p>
+    <div class="choice-pair" role="radiogroup" aria-labelledby="g-label">
+      <button class="option" role="radio" aria-checked="${g === 'man'}" data-g="man" aria-keyshortcuts="1"><i class="ph ph-gender-male" aria-hidden="true"></i>Man</button>
+      <button class="option" role="radio" aria-checked="${g === 'woman'}" data-g="woman" aria-keyshortcuts="2"><i class="ph ph-gender-female" aria-hidden="true"></i>Woman</button>
+    </div>
+    <label class="check"><input type="checkbox" id="f-adult" name="adult" ${flow.profile.adult ? 'checked' : ''} /> I am 18 or older</label>
+    <p class="error" role="alert"></p>
+    <div class="step-actions"><button class="btn btn-primary btn-md" data-next>Continue <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>`;
+  el.addEventListener('click', (e) => {
+    const opt = e.target.closest('[data-g]');
+    if (opt) {
+      flow.profile.gender = opt.dataset.g;
+      el.querySelectorAll('[data-g]').forEach((b) => b.setAttribute('aria-checked', String(b === opt)));
+    }
+    if (e.target.closest('[data-next]')) {
+      flow.profile.adult = $('#f-adult', el).checked;
+      const err = !flow.profile.gender ? 'Choose man or woman to continue.' : !flow.profile.adult ? 'You need to be 18 or older to join. Tick the box to confirm.' : '';
+      $('.error', el).textContent = err;
+      if (!err) advance();
+    }
+  });
+  el.keyHandler = (e) => {
+    if (e.key === '1') el.querySelector('[data-g="man"]').click();
+    if (e.key === '2') el.querySelector('[data-g="woman"]').click();
+  };
+  return el;
+}
+
+function doneStep() {
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <span class="kicker">All set</span>
+    <h2>That is everything for now.</h2>
+    <p class="sub">We will find your five closest matches. More questions open during the round, and every answer can change who they are.</p>
+    <p class="error" role="alert"></p>
+    <div class="step-actions"><button class="btn btn-primary btn-lg" data-join>Meet your five <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>`;
+  $('[data-join]', el).addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    btn.innerHTML = 'Finding your five…';
+    try {
+      const data = await api('/api/join', {
+        method: 'POST',
+        body: {
+          name: flow.profile.name,
+          otherNames: flow.profile.otherNames.split(',').map((s) => s.trim()).filter(Boolean),
+          handle: flow.profile.handle,
+          gender: flow.profile.gender,
+          adult: flow.profile.adult,
+          answers: flow.answers,
+        },
+      });
+      state.token = data.token;
+      localStorage.setItem(TOKEN_KEY, data.token);
+      applyMe(data);
+      openApp({ celebrate: true });
+    } catch (err) {
+      if (err.code === 'more_questions') {
+        // A question drop landed while they were answering: add the new ones.
+        const data = await api('/api/questions');
+        state.questions = data.questions;
+        state.round = data.round;
+        const extra = state.questions.filter((q) => q.drop <= data.round.unlocked && flow.answers[q.id] === undefined).map((q) => q.id);
+        flow.steps.splice(flow.steps.length - 1, 0, ...extra);
+        flow.index = flow.steps.length - 1 - extra.length;
+        toast('New questions just opened');
+        return renderFlow(1);
+      }
+      $('.error', el).textContent = err.message;
+      btn.disabled = false;
+      btn.innerHTML = 'Meet your five <i class="ph ph-arrow-right" aria-hidden="true"></i>';
+    }
+  });
+  return el;
+}
+
+// ---------- App ----------
+
+let events = null;
+let ticker = null;
+let lastUnlocked = null;
+let lastOver = null;
+
+async function openApp({ celebrate = false } = {}) {
+  show('app');
+  if (!state.me) {
+    try {
+      applyMe(await api('/api/me'));
+    } catch (err) {
+      if (err.status === 401) return signOut();
+      throw err;
+    }
+  }
+  lastUnlocked = state.round.unlocked;
+  lastOver = state.round.over;
+  renderList();
+  renderChat();
+  connect();
+  clearInterval(ticker);
+  ticker = setInterval(tick, 1000);
+  tick();
+  if (celebrate) showCelebrate();
+  else maybeShowReveal();
+}
+
+function connect() {
+  events?.close();
+  events = new EventSource(`/api/stream?token=${encodeURIComponent(state.token)}`);
+  events.addEventListener('message', (e) => {
+    const { with: otherId, message } = JSON.parse(e.data);
+    if (state.messages[otherId] && !state.messages[otherId].some((m) => m.id === message.id)) {
+      state.messages[otherId].push(message);
+      if (state.activeId === otherId) {
+        appendMessage(message);
+        markRead(otherId);
+      }
+    }
+  });
+  events.addEventListener('refresh', () => scheduleRefresh());
+}
+
+let refreshTimer;
+function scheduleRefresh() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(refresh, 150);
+}
+async function refresh() {
+  try {
+    applyMe(await api('/api/me'));
+  } catch (err) {
+    if (err.status === 401) return signOut();
+    return;
+  }
+  renderList();
+  renderChatHead();
+  if (state.round.unlocked !== lastUnlocked) {
+    if (state.round.unlocked > lastUnlocked) toast('New questions are open');
+    lastUnlocked = state.round.unlocked;
+  }
+  if (state.round.over && !lastOver) {
+    lastOver = true;
+    renderChat();
+    maybeShowReveal();
+  }
+}
+
+function tick() {
+  const r = state.round;
+  if (!r) return;
+  const t = now();
+  const pill = $('#round-pill');
+  const p = Math.min(1, Math.max(0, (t - r.startsAt) / (r.endsAt - r.startsAt)));
+  if (t >= r.endsAt) {
+    pill.innerHTML = `<span class="clock-ring" style="--p:1" aria-hidden="true"></span> Revealed`;
+    if (!r.over) {
+      r.over = true;
+      scheduleRefresh();
+    }
+    return;
+  }
+  pill.innerHTML = `<span class="clock-ring" style="--p:${p.toFixed(4)}" aria-hidden="true"></span> Reveal in ${countdown(r.endsAt - t)}`;
+  const nextDrop = r.drops.find((d) => d > t);
+  const unlocked = r.drops.filter((d) => d <= t).length - 1;
+  if (unlocked > r.unlocked) {
+    r.unlocked = unlocked;
+    scheduleRefresh();
+  }
+  const dropEl = $('#next-drop');
+  if (dropEl) dropEl.textContent = nextDrop ? `More questions open in ${countdown(nextDrop - t)}.` : 'No more questions this round.';
+}
+
+function pendingQuestions() {
+  if (!state.round || state.round.over) return [];
+  return state.questions.filter((q) => q.drop <= state.round.unlocked && state.me.answers[q.id] === undefined);
+}
+
+// Remember positions so reshuffles animate (FLIP with a spring).
+function capturePositions() {
+  const map = new Map();
+  document.querySelectorAll('#list [data-id]').forEach((el) => map.set(el.dataset.key, el.getBoundingClientRect()));
+  return map;
+}
+function playFlip(before) {
+  if (reduceMotion.matches) return;
+  document.querySelectorAll('#list [data-id]').forEach((el) => {
+    const prev = before.get(el.dataset.key);
+    if (!prev) return enter(el, { y: 8 });
+    const now = el.getBoundingClientRect();
+    const dx = prev.left - now.left;
+    const dy = prev.top - now.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    const t = { x: dx, y: dy };
+    const apply = () => (el.style.transform = Math.abs(t.x) + Math.abs(t.y) < 0.5 ? '' : `translate(${t.x}px, ${t.y}px)`);
+    new SpringValue(dx, (v) => ((t.x = v), apply())).to(0, { response: 0.5, damping: 0.86, precision: 0.3 });
+    new SpringValue(dy, (v) => ((t.y = v), apply())).to(0, { response: 0.5, damping: 0.86, precision: 0.3 });
+  });
+}
+
+function renderList() {
+  const before = capturePositions();
+  const list = $('#list');
+  const over = state.round.over;
+  const five = state.contacts.filter((c) => c.rank).sort((a, b) => a.rank - b.rank);
+  const chats = state.contacts.filter((c) => c.lastMessage).sort((a, b) => b.lastMessage.at - a.lastMessage.at);
+  const pending = pendingQuestions();
+  let html = '';
+
+  if (pending.length) {
+    html += `<div class="notice">
+      <p><strong>${pending.length} new question${pending.length > 1 ? 's are' : ' is'} open.</strong> Your answers reshuffle who your five are.</p>
+      <button class="btn btn-sm" data-action="answer">Answer now</button>
+    </div>`;
+  }
+
+  if (over) {
+    const revealed = state.contacts.filter((c) => c.identity);
+    const rest = state.contacts.filter((c) => !c.identity);
+    html += `<h3>Revealed</h3>`;
+    html += revealed.length ? revealed.map(contactHtml).join('') : `<p class="list-empty">Nobody this round. A reveal needs both of you to have written.</p>`;
+    if (rest.length) html += `<h3>Stayed anonymous</h3>` + rest.map(contactHtml).join('');
+    html += `<div style="padding: 1.25rem 0.5rem"><button class="btn btn-primary btn-sm" data-action="new-round">Join the next round</button></div>`;
+  } else {
+    html += `<h3>Your five</h3><div class="five">`;
+    html += five.map(fiveHtml).join('');
+    for (let i = five.length; i < 5; i++) {
+      html += `<div class="five-item" aria-hidden="true"><span class="aura lg ghost"></span><span class="skeleton" style="width: 2.8rem"></span></div>`;
+    }
+    html += `</div>`;
+    if (five.length < 5) {
+      html += `<p class="list-empty">${five.length ? 'More matches appear as people join this round.' : 'Nobody to match with yet. Your five fill in as people join.'}</p>`;
+    }
+    html += `<h3>Messages</h3>`;
+    html += chats.length ? chats.map(contactHtml).join('') : `<p class="list-empty">No conversations yet. Tap someone in your five and reply to one of their answers.</p>`;
+    html += `<p class="list-empty" id="next-drop" style="padding-top: 1.25rem"></p>`;
+  }
+
+  list.innerHTML = html;
+  playFlip(before);
+  tick();
+}
+
+function fiveHtml(c) {
+  const fresh = !c.lastMessage;
+  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% alike${fresh ? ', new' : ''}">
+    ${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}
+    <span class="nm">${esc(c.alias.split(' ')[1] || c.alias)}</span>
+    <span class="pc">${c.score}%</span>
+  </button>`;
+}
+
+function contactHtml(c) {
+  const last = c.lastMessage;
+  const preview = last ? `${last.from === 'me' ? 'You: ' : ''}${partsHtml(last.parts)}` : 'No messages';
+  const title = c.identity ? `<span class="real-name">${esc(c.identity.name)}</span><span class="muted small">${esc(c.alias)}</span>` : esc(c.alias);
+  const meta = c.rank ? `${c.score}%` : state.round.over ? '' : 'Not in your five';
+  return `<button class="contact${c.unread ? ' unread' : ''}" data-id="${c.id}" data-key="row-${c.id}" aria-current="${state.activeId === c.id}">
+    ${auraHtml(c)}
+    <span class="who"><span class="name">${title}</span><span class="preview">${preview}</span></span>
+    <span class="meta">${last ? esc(timeFmt.format(last.at)) : ''}${c.unread ? `<span class="badge" aria-label="${c.unread} unread">${c.unread}</span>` : `<span>${meta}</span>`}</span>
+  </button>`;
+}
+
+// ---------- Chat ----------
+
+const chatX = new SpringValue(0, (v) => ($('#chat').style.transform = `translateX(${v}px)`));
+const isNarrow = () => matchMedia('(max-width: 760px)').matches;
+
+function openChat(id) {
+  if (state.activeId !== id) state.quoting = null;
+  state.activeId = id;
+  document.querySelectorAll('#list [data-id]').forEach((el) => el.setAttribute('aria-current', String(el.dataset.id === id)));
+  renderChat();
+  if (isNarrow()) {
+    const w = $('#chat').offsetWidth;
+    if (chatX.value === 0 && chatX.target === 0) chatX.jump(w);
+    chatX.to(0, { response: 0.38 });
+  }
+}
+
+function closeChat(velocity = 0) {
+  const w = $('#chat').offsetWidth;
+  chatX.to(w, {
+    response: 0.38,
+    velocity,
+    onRest: () => {
+      state.activeId = null;
+      renderChat();
+      renderList();
+    },
+  });
+}
+
+function renderChat() {
+  const chat = $('#chat');
+  const c = state.contacts.find((x) => x.id === state.activeId);
+  if (!c) {
+    const over = state.round?.over;
+    chat.innerHTML = `<div class="empty" style="grid-row: 1 / -1">
+      <i class="ph ph-chat-teardrop-text" style="font-size: 2.5rem; color: var(--accent)" aria-hidden="true"></i>
+      <h2>${over ? 'The round is over' : 'Pick someone from your five'}</h2>
+      <p>${over ? 'Everyone you had a real conversation with is now revealed.' : 'No names, no photos. Just how they think. Your name is blacked out if you type it.'}</p>
+    </div>`;
+    return;
+  }
+  chat.innerHTML = `
+    <div class="chat-head" id="chat-head"></div>
+    <div class="messages" id="messages" aria-live="polite"><div class="intro"><span class="skeleton" style="width: 60%; justify-self: center"></span></div></div>
+    <form class="composer" id="composer">
+      <div class="quoting" id="quoting" hidden></div>
+      <div class="composer-row">
+        <textarea class="input" id="compose" name="message" rows="1" maxlength="1000" autocomplete="off" placeholder="Message ${esc(c.identity?.name || c.alias)}…" aria-label="Message"></textarea>
+        <button class="btn btn-primary send" type="submit" aria-label="Send" disabled><i class="ph ph-paper-plane-right" aria-hidden="true"></i></button>
+      </div>
+      <p class="hint" id="compose-hint" aria-live="polite"></p>
+    </form>`;
+  renderChatHead();
+  loadMessages(c.id);
+  wireComposer(c);
+}
+
+function renderChatHead() {
+  const head = $('#chat-head');
+  const c = state.contacts.find((x) => x.id === state.activeId);
+  if (!head || !c) return;
+  let sub;
+  if (c.identity) sub = `<span class="reveal-tag"><i class="ph ph-lock-simple-open" aria-hidden="true"></i> Revealed</span>${c.identity.handle ? ` ${esc(c.identity.handle)}` : ''}`;
+  else if (state.round.over) sub = 'Stayed anonymous';
+  else sub = `${c.score}% alike${c.rank ? '' : ', no longer in your five'}. See their answers`;
+  head.innerHTML = `
+    <button class="icon-btn back" data-action="close-chat" aria-label="Back to matches"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
+    <button class="who-btn" data-action="profile">
+      ${auraHtml(c)}
+      <span class="min-w-0"><span class="nm" style="display:block">${c.identity ? `${esc(c.identity.name)} <span class="muted small">${esc(c.alias)}</span>` : esc(c.alias)}</span><span class="sub" style="display:block">${sub}</span></span>
+    </button>`;
+}
+
+function introHtml(c) {
+  const prompts = profilePrompts(c).slice(0, 3);
+  return `<div class="intro">
+    <div class="intro-head">
+      ${auraHtml(c, 'xl')}
+      <h2>${c.identity ? esc(c.identity.name) : `You are ${c.score}% alike`}</h2>
+      <p>${state.round.over ? 'This conversation never got going.' : 'Reply to one of their answers to start.'}</p>
+    </div>
+    ${state.round.over ? '' : prompts.map((p) => promptButton(p)).join('')}
+  </div>`;
+}
+
+function promptButton(p) {
+  return `<button class="prompt" data-quote="${p.q.id}" aria-label="Reply to: ${esc(p.label)}">
+    <span class="q">${esc(p.q.prompt)}</span>
+    <span class="a" style="padding-right: 2.5rem">${esc(p.label)}</span>
+    ${p.same ? '<span class="same"><i class="ph ph-heart" aria-hidden="true"></i> You said this too</span>' : ''}
+    <span class="reply" aria-hidden="true"><i class="ph ph-arrow-bend-up-left"></i></span>
+  </button>`;
+}
+
+async function loadMessages(id) {
+  try {
+    const { messages } = await api(`/api/thread/${id}`);
+    state.messages[id] = messages;
+  } catch {
+    state.messages[id] = [];
+  }
+  if (state.activeId !== id) return;
+  const c = state.contacts.find((x) => x.id === id);
+  const list = state.messages[id];
+  const box = $('#messages');
+  if (!list.length) {
+    box.innerHTML = introHtml(c);
+    return;
+  }
+  box.innerHTML = '';
+  let lastDay = '';
+  for (const m of list) {
+    const day = new Date(m.at).toDateString();
+    if (day !== lastDay) {
+      box.insertAdjacentHTML('beforeend', `<div class="day">${esc(dayFmt.format(m.at))}</div>`);
+      lastDay = day;
+    }
+    box.insertAdjacentHTML('beforeend', bubbleHtml(m));
+  }
+  box.scrollTop = box.scrollHeight;
+  markRead(id);
+}
+
+function bubbleHtml(m) {
+  const quote = m.quote ? `<span class="quote">${esc(m.quote.answer)}</span>` : '';
+  return `<div class="bubble ${m.from}" title="${esc(timeFmt.format(m.at))}">${quote}${partsHtml(m.parts)}</div>`;
+}
+
+function appendMessage(m) {
+  const box = $('#messages');
+  if (!box) return;
+  box.querySelector('.intro')?.remove();
+  box.insertAdjacentHTML('beforeend', bubbleHtml(m));
+  enter(box.lastElementChild, { x: m.from === 'me' ? 10 : -10, y: 6, response: 0.35 });
+  box.scrollTop = box.scrollHeight;
+}
+
+function markRead(id) {
+  const c = state.contacts.find((x) => x.id === id);
+  if (c?.unread) {
+    c.unread = 0;
+    const row = document.querySelector(`#list .contact[data-id="${id}"]`);
+    row?.classList.remove('unread');
+    row?.querySelector('.badge')?.remove();
+  }
+  api(`/api/thread/${id}/read`, { method: 'POST' }).catch(() => {});
+}
+
+function setQuoting(qid) {
+  state.quoting = qid;
+  const bar = $('#quoting');
+  if (!bar) return;
+  const c = state.contacts.find((x) => x.id === state.activeId);
+  const q = qid && qById(qid);
+  if (!q || !c) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  bar.innerHTML = `<i class="ph ph-arrow-bend-up-left" aria-hidden="true"></i><span>Replying to “${esc(answerLabel(q, c.answers[qid]))}”</span><button type="button" class="icon-btn" data-action="unquote" aria-label="Cancel reply"><i class="ph ph-x" aria-hidden="true"></i></button>`;
+  $('#compose').focus();
+}
+
+function wireComposer(c) {
+  const form = $('#composer');
+  const input = $('#compose');
+  const send = form.querySelector('.send');
+  const hint = $('#compose-hint');
+  const anonymous = !c.identity;
+  if (state.round.over && !c.talked) form.hidden = true;
+
+  const update = () => {
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 144) + 'px';
+    send.disabled = !input.value.trim();
+    if (!anonymous) return (hint.textContent = '');
+    const { parts } = Censor.censor(input.value, state.me.censorNames);
+    const kinds = new Set(parts.filter((p) => p.r).map((p) => p.r));
+    hint.className = 'hint' + (kinds.size ? ' warn' : '');
+    hint.innerHTML = kinds.has('name')
+      ? '<i class="ph ph-eye-slash" aria-hidden="true"></i> Your name will be blacked out until the reveal.'
+      : kinds.has('contact')
+        ? '<i class="ph ph-eye-slash" aria-hidden="true"></i> Contact details are hidden until the reveal.'
+        : '';
+  };
+  input.addEventListener('input', update);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    const quote = state.quoting;
+    input.value = '';
+    setQuoting(null);
+    update();
+    try {
+      const { message } = await api(`/api/thread/${c.id}`, { method: 'POST', body: { text, quote } });
+      (state.messages[c.id] ||= []).push(message);
+      appendMessage(message);
+      scheduleRefresh();
+    } catch (err) {
+      input.value = text;
+      update();
+      toast(err.message);
+    }
+  });
+  if (state.quoting) setQuoting(state.quoting);
+  if (!isNarrow()) input.focus({ preventScroll: true });
+}
+
+// Drag the chat panel right to go back (narrow screens). Tracks 1:1, projects
+// the release velocity, and rubber-bands if pulled past its resting place.
+// The back button is the tap and keyboard alternative.
+function initChatGesture() {
+  const chat = $('#chat');
+  let drag = null;
+  chat.addEventListener('pointerdown', (e) => {
+    if (!isNarrow() || e.pointerType === 'mouse' || e.target.closest('textarea, button, input')) return;
+    drag = { x0: e.clientX, y0: e.clientY, start: chatX.value, history: [], active: false, id: e.pointerId };
+  });
+  chat.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x0;
+    const dy = e.clientY - drag.y0;
+    if (!drag.active) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return (drag = null);
+      if (Math.abs(dx) < 10) return;
+      drag.active = true;
+      drag.x0 = e.clientX;
+      chat.setPointerCapture(e.pointerId);
+      chatX.stop();
+    }
+    const raw = drag.start + (e.clientX - drag.x0);
+    const x = raw < 0 ? rubberband(raw, chat.offsetWidth) : raw;
+    chatX.value = x;
+    chatX.onUpdate(x);
+    drag.history.push([e.timeStamp, e.clientX]);
+    if (drag.history.length > 5) drag.history.shift();
+  });
+  const end = () => {
+    if (!drag?.active) return (drag = null);
+    const h = drag.history;
+    const v = h.length > 1 ? ((h.at(-1)[1] - h[0][1]) / Math.max(h.at(-1)[0] - h[0][0], 1)) * 1000 : 0;
+    if (chatX.value + project(v) > chat.offsetWidth / 2) closeChat(v);
+    else chatX.to(0, { response: 0.38, damping: 0.85, velocity: v });
+    drag = null;
+  };
+  chat.addEventListener('pointerup', end);
+  chat.addEventListener('pointercancel', end);
+}
+
+// ---------- Sheets ----------
+
+const sheetY = new SpringValue(1, (v) => {
+  $('#sheet').style.transform = `translate(-50%, ${v * 100}%)`;
+  $('#scrim').style.opacity = String(Math.max(0, 1 - v));
+});
+let sheetOnClose = null;
+let sheetReturnFocus = null;
+
+function openSheet(content, label, onClose) {
+  const sheet = $('#sheet');
+  sheetReturnFocus = document.activeElement;
+  sheet.innerHTML = '<div class="grabber" aria-hidden="true"></div>';
+  sheet.setAttribute('aria-label', label);
+  sheet.appendChild(content);
+  sheet.hidden = false;
+  $('#scrim').hidden = false;
+  sheet.scrollTop = 0;
+  sheetOnClose = onClose;
+  sheetY.to(0, { response: 0.42, precision: 0.001 });
+  setTimeout(() => sheet.querySelector('button, input')?.focus({ preventScroll: true }), 60);
+}
+
+function closeSheet() {
+  sheetY.to(1, {
+    response: 0.36,
+    precision: 0.001,
+    onRest: () => {
+      $('#sheet').hidden = true;
+      $('#scrim').hidden = true;
+      currentStep = null;
+      sheetOnClose?.();
+      sheetOnClose = null;
+      sheetReturnFocus?.focus?.({ preventScroll: true });
+    },
+  });
+}
+
+function openProfileOf(c) {
+  const prompts = profilePrompts(c);
+  const common = prompts.filter((p) => p.same);
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <div class="profile-head">${auraHtml(c, 'xl')}<div class="min-w-0">
+      <h2>${c.identity ? esc(c.identity.name) : esc(c.alias)}</h2>
+      <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% alike. Name hidden until the reveal`}</div>
+    </div></div>
+    ${common.length ? `<div><div class="label" style="margin-bottom: 0.6rem">What you have in common</div><div class="common">${common.map((p) => `<span class="chip">${esc(p.label)}</span>`).join('')}</div></div>` : ''}
+    <div class="prompts">${prompts.map((p) => (state.round.over ? `<div class="prompt"><span class="q">${esc(p.q.prompt)}</span><span class="a">${esc(p.label)}</span></div>` : promptButton(p))).join('')}</div>
+    <button class="btn btn-ghost btn-md btn-block" data-close>Close</button>`;
+  $('[data-close]', el).addEventListener('click', closeSheet);
+  el.addEventListener('click', (e) => {
+    const p = e.target.closest('[data-quote]');
+    if (!p) return;
+    closeSheet();
+    setQuoting(p.dataset.quote);
+  });
+  openSheet(el, `Answers from ${c.alias}`);
+}
+
+function openNewQuestions() {
+  const qs = pendingQuestions();
+  if (!qs.length) return;
+  const answers = {};
+  let i = 0;
+  const box = document.createElement('div');
+  const render = (dir) => {
+    if (i >= qs.length) return submit();
+    const step = questionStep(qs[i], answers[qs[i].id], (v) => {
+      answers[qs[i].id] = v;
+      setTimeout(() => {
+        i++;
+        render(1);
+      }, reduceMotion.matches ? 0 : 240);
+    });
+    step.insertAdjacentHTML('afterbegin', `<span class="kicker tabular">New question ${i + 1} of ${qs.length}</span>`);
+    swapStep(box, step, dir);
+  };
+  const submit = async () => {
+    try {
+      applyMe(await api('/api/answers', { method: 'POST', body: { answers } }));
+      closeSheet();
+      renderList();
+      renderChatHead();
+      toast('Your five have been updated');
+    } catch (err) {
+      toast(err.message);
+      closeSheet();
+    }
+  };
+  currentStep = null;
+  openSheet(box, 'New questions');
+  render(1);
+}
+
+function popIn(els, delay = 250, gap = 90) {
+  if (reduceMotion.matches) return;
+  els.forEach((node, i) => {
+    node.style.opacity = '0';
+    setTimeout(() => {
+      node.animate(
+        [
+          { opacity: 0, filter: 'blur(12px)', transform: 'scale(0.85)' },
+          { opacity: 1, filter: 'blur(0)', transform: 'scale(1)' },
+        ],
+        { duration: 650, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'forwards' },
+      );
+    }, delay + i * gap);
+  });
+}
+
+function showCelebrate() {
+  const five = state.contacts.filter((c) => c.rank).sort((a, b) => a.rank - b.rank);
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <div class="celebrate">
+      <div class="row">${five.length ? five.map((c) => auraHtml(c, 'xl')).join('') : '<span class="aura xl ghost"></span>'}</div>
+      <h2>${five.length === 5 ? 'Your five are here.' : five.length ? `${five.length} of your five are here.` : 'You are in.'}</h2>
+      <p class="sub" style="margin: 0">${five.length ? 'Anonymous until the reveal. Say hi by replying to one of their answers.' : 'Nobody to match with yet. Your five appear as people join this round.'}</p>
+    </div>
+    <button class="btn btn-primary btn-lg btn-block" data-close>${five.length ? 'Start talking' : 'Got it'}</button>`;
+  $('[data-close]', el).addEventListener('click', () => {
+    closeSheet();
+    if (five.length && !isNarrow()) openChat(five[0].id);
+  });
+  openSheet(el, 'Your matches');
+  popIn([...el.querySelectorAll('.celebrate .aura')], 200, 110);
+}
+
+function maybeShowReveal() {
+  if (!state.round?.over) return;
+  const key = `whatsleft.revealSeen.${state.me.id}`;
+  if (localStorage.getItem(key)) return;
+  localStorage.setItem(key, '1');
+  const revealed = state.contacts.filter((c) => c.identity);
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <span class="kicker">The reveal</span>
+    <h2>${revealed.length ? 'Here is who you were talking to.' : 'The round is over.'}</h2>
+    <p class="sub">${revealed.length ? 'Everyone you had a real conversation with, revealed at the same moment for both of you.' : 'Nobody was revealed this time. A reveal needs both people to have written.'}</p>
+    <div class="reveal-list">
+      ${revealed.map((c) => `<div class="reveal-card">${auraHtml(c, 'lg')}<div class="min-w-0"><div class="alias">${esc(c.alias)} is</div><div class="real-name">${esc(c.identity.name)}</div>${c.identity.handle ? `<div class="muted small">${esc(c.identity.handle)}</div>` : ''}</div></div>`).join('')}
+    </div>
+    <button class="btn btn-primary btn-lg btn-block" data-close>${revealed.length ? 'Keep talking' : 'Close'}</button>`;
+  $('[data-close]', el).addEventListener('click', closeSheet);
+  openSheet(el, 'The reveal');
+  popIn([...el.querySelectorAll('.reveal-card')], 350, 220);
+}
+
+function openMenu() {
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <div class="profile-head">${auraHtml(state.me, 'xl')}<div><div class="muted small">Others see you as</div><h2>${esc(state.me.alias)}</h2></div></div>
+    <p class="sub" style="margin:0">Your name, ${esc(state.me.name)}, is hidden from everyone until the round ends, then shown only to people you both wrote to.</p>
+    <div class="step-actions">
+      <button class="btn btn-ghost btn-md" data-close>Done</button>
+      <button class="btn btn-ghost btn-md" data-signout style="color: var(--danger)">Leave on this device</button>
+    </div>`;
+  $('[data-close]', el).addEventListener('click', closeSheet);
+  $('[data-signout]', el).addEventListener('click', () => {
+    if (confirm('Leave on this device? You will not be able to get back into these chats.')) signOut();
+  });
+  openSheet(el, 'Your profile');
+}
+
+function signOut() {
+  localStorage.removeItem(TOKEN_KEY);
+  location.href = '/';
+}
+
+// ---------- Global wiring ----------
+
+document.addEventListener('click', (e) => {
+  const item = e.target.closest('#list [data-id]');
+  if (item) return openChat(item.dataset.id);
+  const quote = e.target.closest('#messages [data-quote]');
+  if (quote) return setQuoting(quote.dataset.quote);
+  const action = e.target.closest('[data-action]')?.dataset.action;
+  switch (action) {
+    case 'start':
+      return startOnboarding().catch((err) => toast(err.message));
+    case 'resume':
+      return openApp();
+    case 'flow-back':
+      return back();
+    case 'close-chat':
+      return closeChat();
+    case 'answer':
+      return openNewQuestions();
+    case 'menu':
+      return openMenu();
+    case 'profile': {
+      const c = state.contacts.find((x) => x.id === state.activeId);
+      return c && openProfileOf(c);
+    }
+    case 'unquote':
+      return setQuoting(null);
+    case 'new-round':
+      localStorage.removeItem(TOKEN_KEY);
+      state.token = null;
+      state.me = null;
+      events?.close();
+      clearInterval(ticker);
+      return startOnboarding().catch((err) => toast(err.message));
+  }
+});
+
+$('#scrim').addEventListener('click', closeSheet);
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !$('#sheet').hidden) return closeSheet();
+  if (e.target.matches('input, textarea')) return;
+  if (e.key === 'Escape' && state.activeId && isNarrow()) return closeChat();
+  if (!$('#onboarding').hidden || !$('#sheet').hidden) currentStep?.keyHandler?.(e);
+});
+
+window.addEventListener('pageshow', () => {
+  if (!$('#app').hidden && state.token) scheduleRefresh();
+});
+
+// ---------- Boot ----------
+
+(async function boot() {
+  initLanding();
+  initChatGesture();
+  try {
+    const data = await api('/api/questions');
+    state.questions = data.questions;
+  } catch {}
+  if (state.token) {
+    try {
+      applyMe(await api('/api/me'));
+      return openApp();
+    } catch {
+      localStorage.removeItem(TOKEN_KEY);
+      state.token = null;
+    }
+  }
+  show('landing');
+})();

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#f7f5f6" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#0e0c0e" media="(prefers-color-scheme: dark)" />
+  <meta name="description" content="Anonymous dating rounds. Chat with your five closest matches. Names are revealed when the round ends." />
+  <title>What's Left</title>
+  <link rel="preload" href="/vendor/phosphor/Phosphor.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/vendor/phosphor/style.css" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script src="/shared/censor.js"></script>
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <!-- Landing -->
+  <div id="landing" class="view" hidden>
+    <header class="nav glass">
+      <a class="brand" href="/" translate="no"><span class="brand-mark" aria-hidden="true"></span>What's Left</a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#round">How a round works</a>
+        <button class="btn btn-primary btn-sm" data-action="start">Start the questions</button>
+      </nav>
+    </header>
+
+    <main id="main">
+      <section class="hero">
+        <div class="hero-copy">
+          <h1 class="display">Fall for how<br />they think.</h1>
+          <p class="lede">No photos, no names. Five matches picked by your answers. You find out who they are when the round ends.</p>
+          <div class="hero-actions">
+            <button class="btn btn-primary btn-lg" data-action="start">Start the questions <i class="ph ph-arrow-right" aria-hidden="true"></i></button>
+            <button class="btn btn-ghost btn-lg" data-action="resume" hidden>Open your chats</button>
+          </div>
+        </div>
+
+        <div class="deck-wrap">
+          <div class="deck" id="deck" aria-label="Example matches. Drag the top card, or use the button to see the next one."></div>
+          <button class="btn btn-ghost btn-sm deck-next" data-action="deck-next"><i class="ph ph-arrows-clockwise" aria-hidden="true"></i> Next profile</button>
+        </div>
+      </section>
+
+      <section class="filter">
+        <div class="filter-demo surface">
+          <div class="demo-head">
+            <span class="aura" style="--h: 330" aria-hidden="true"><i class="ph ph-bird"></i></span>
+            <div class="min-w-0">
+              <div class="demo-alias">Quiet Heron</div>
+              <div class="muted small">86% alike</div>
+            </div>
+          </div>
+          <div class="demo-thread">
+            <div class="bubble them">Okay, coffee and a long walk is the correct first date.</div>
+            <div class="bubble me" id="demo-out" aria-live="polite"></div>
+          </div>
+          <div class="demo-fields">
+            <div class="field">
+              <label for="demo-name">Your first name</label>
+              <input id="demo-name" name="demo-name" class="input" value="Sam" autocomplete="off" spellcheck="false" maxlength="30" />
+            </div>
+            <div class="field">
+              <label for="demo-msg">Say hi</label>
+              <input id="demo-msg" name="demo-msg" class="input" value="Agreed! I'm Sam by the way, s a m" autocomplete="off" maxlength="120" />
+            </div>
+          </div>
+        </div>
+        <div class="filter-copy">
+          <h2 class="title">Say your name.<br />They see a black bar.</h2>
+          <p class="body">However you spell it, spaced out, swapped for numbers or stretched, your name stays hidden until the reveal. Numbers, emails and handles too. Try it.</p>
+        </div>
+      </section>
+
+      <section class="round" id="round">
+        <h2 class="title">Every round runs for three days.</h2>
+        <p class="body">Your matches keep changing as you answer more. Then everyone you really talked to is revealed at once.</p>
+        <ol class="timeline">
+          <li>
+            <span class="tl-when">Day 1</span>
+            <strong>Answer and meet your five</strong>
+            <span>Nine questions about how you live and what you want. Then you get five matches, each under an anonymous name.</span>
+          </li>
+          <li>
+            <span class="tl-when">Day 2</span>
+            <strong>How you date</strong>
+            <span>Four new questions open. Your answers reshuffle who your five are. Conversations you started stay put.</span>
+          </li>
+          <li>
+            <span class="tl-when">Day 3</span>
+            <strong>What you want</strong>
+            <span>Four more. By now your five know you better than a photo ever could.</span>
+          </li>
+          <li class="tl-reveal">
+            <span class="tl-when">End</span>
+            <strong>The reveal</strong>
+            <span>Everyone you exchanged messages with sees your name, and you see theirs. Both of you have to have written.</span>
+          </li>
+        </ol>
+        <p class="round-live muted" id="round-live" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span class="brand small" translate="no"><span class="brand-mark" aria-hidden="true"></span>What's Left</span>
+      <span class="muted small">Men meet women, women meet men. 18 and over. Be kind.</span>
+    </footer>
+  </div>
+
+  <!-- Onboarding -->
+  <div id="onboarding" class="view" hidden>
+    <header class="flow-head">
+      <button class="icon-btn" data-action="flow-back" aria-label="Back"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
+      <div class="progress" role="progressbar" aria-label="Progress" aria-valuemin="0" aria-valuemax="100" id="progress"><span id="progress-fill"></span></div>
+      <span class="muted small tabular" id="progress-label"></span>
+    </header>
+    <main class="flow-stage" id="flow-stage"></main>
+  </div>
+
+  <!-- App -->
+  <div id="app" class="view" hidden>
+    <header class="topbar glass">
+      <span class="brand" translate="no"><span class="brand-mark" aria-hidden="true"></span><span class="brand-word">What's Left</span></span>
+      <div class="round-pill" id="round-pill"></div>
+      <button class="icon-btn" data-action="menu" aria-label="Your profile"><i class="ph ph-user-circle" aria-hidden="true"></i></button>
+    </header>
+    <div class="split">
+      <aside class="list" id="list" aria-label="Your matches"></aside>
+      <section class="chat" id="chat" aria-label="Conversation"></section>
+    </div>
+  </div>
+
+  <!-- Sheets -->
+  <div class="scrim" id="scrim" hidden></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Details" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
