@@ -703,6 +703,7 @@ function openChat(id) {
   document.querySelectorAll('#list [data-id]').forEach((el) => el.setAttribute('aria-current', String(el.dataset.id === id)));
   renderChat();
   if (isNarrow()) {
+    $('#chat').classList.add('open');
     const w = $('#chat').offsetWidth;
     if (chatX.value === 0 && chatX.target === 0) chatX.jump(w);
     chatX.to(0, { response: 0.38 });
@@ -715,6 +716,7 @@ function closeChat(velocity = 0) {
     response: 0.38,
     velocity,
     onRest: () => {
+      $('#chat').classList.remove('open');
       state.activeId = null;
       renderChat();
       renderList();
