@@ -588,8 +588,9 @@ function renderList() {
   const over = state.round.over;
   const five = state.contacts.filter((c) => c.rank).sort((a, b) => a.rank - b.rank);
   const chats = state.contacts.filter((c) => c.lastMessage).sort((a, b) => b.lastMessage.at - a.lastMessage.at);
+  const kept = state.contacts.filter((c) => c.kept);
   let html = '';
-  if (!over) html += todayHtml(five);
+  if (!over) html += todayHtml([...kept, ...five]);
 
   if (over) {
     const revealed = state.contacts.filter((c) => c.identity);
@@ -599,6 +600,7 @@ function renderList() {
     if (rest.length) html += `<h3>Stayed anonymous</h3>` + rest.map(contactHtml).join('');
     html += `<div style="padding: 1.25rem 0.5rem"><button class="btn btn-primary btn-sm" data-action="new-round">Join the next round</button></div>`;
   } else {
+    if (kept.length) html += `<h3>Kept <span class="muted small">${kept.length}</span></h3><div class="five kept-row">${kept.map(fiveHtml).join('')}</div>`;
     html += `<h3>Your five</h3><div class="five">`;
     html += five.map(fiveHtml).join('');
     for (let i = five.length; i < 5; i++) {
@@ -619,6 +621,7 @@ function renderList() {
 
 // Today's question: answer it, then see how each of your five answered.
 function todayHtml(five) {
+  // `five` here is everyone you're matched with: your keeps, then your five.
   const q = todayQuestion();
   if (!q) return '';
   const mine = state.me.answers[q.id];
@@ -628,7 +631,7 @@ function todayHtml(five) {
   if (mine === undefined) {
     body = `
       <div class="today-faces" aria-hidden="true">${five.map((c) => auraHtml(c, 'sm' + (c.answeredToday ? '' : ' ghost'))).join('')}</div>
-      <p class="today-note">${five.length ? `${answered} of your five ${answered === 1 ? 'has' : 'have'} answered. Answer to see theirs.` : 'Answer now. You will see your five’s answers as they come in.'}</p>
+      <p class="today-note">${five.length ? `${answered === five.length ? `All ${five.length}` : `${answered} of ${five.length}`} of your matches ${answered === 1 ? 'has' : 'have'} answered. Answer to see theirs.` : 'Answer now. You will see your five’s answers as they come in.'}</p>
       <button class="btn btn-primary btn-sm" data-action="answer">Answer</button>`;
   } else {
     body = `
@@ -639,7 +642,7 @@ function todayHtml(five) {
         return `<li><button class="today-row" data-today="${c.id}" ${v === undefined ? 'disabled' : `aria-label="Reply to ${esc(c.alias)}: ${esc(answerLabel(q, v))}"`}>
           ${auraHtml(c, 'sm')}
           <span class="who"><span class="name">${esc(c.alias)}</span><span class="${v === undefined ? 'muted' : 'ans'}">${v === undefined ? 'Not answered yet' : esc(answerLabel(q, v))}</span></span>
-          ${same ? '<i class="ph ph-heart-fill same-mark" aria-label="Same as you"></i>' : v !== undefined ? '<i class="ph ph-arrow-bend-up-left reply-mark" aria-hidden="true"></i>' : ''}
+          ${same ? '<i class="ph-fill ph-heart same-mark" aria-label="Same as you"></i>' : v !== undefined ? '<i class="ph ph-arrow-bend-up-left reply-mark" aria-hidden="true"></i>' : ''}
         </button></li>`;
       }).join('')}</ul>`;
   }
@@ -653,8 +656,8 @@ function todayHtml(five) {
 
 function fiveHtml(c) {
   const fresh = !c.lastMessage;
-  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% match${fresh ? ', new' : ''}">
-    ${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}
+  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% match${c.kept ? ', kept' : ''}${fresh ? ', new' : ''}">
+    <span class="aura-wrap">${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}${c.kept ? '<span class="kept-badge" aria-hidden="true"><i class="ph-fill ph-push-pin"></i></span>' : ''}</span>
     <span class="nm">${esc(c.alias)}</span>
     <span class="pc">${c.score}%</span>
   </button>`;
@@ -664,7 +667,7 @@ function contactHtml(c) {
   const last = c.lastMessage;
   const preview = last ? `${last.from === 'me' ? 'You: ' : ''}${partsHtml(last.parts)}` : 'No messages';
   const title = c.identity ? `<span class="real-name">${esc(c.identity.name)}</span><span class="muted small">${esc(c.alias)}</span>` : esc(c.alias);
-  const meta = c.rank ? `${c.score}%` : state.round.over ? '' : 'Not in your five';
+  const meta = c.rank ? `${c.score}%` : state.round.over ? '' : c.kept ? 'Kept' : 'Not in your five';
   return `<button class="contact${c.unread ? ' unread' : ''}" data-id="${c.id}" data-key="row-${c.id}" aria-current="${state.activeId === c.id}">
     ${auraHtml(c)}
     <span class="who"><span class="name">${title}</span><span class="preview">${preview}</span></span>
@@ -739,13 +742,63 @@ function renderChatHead() {
   let sub;
   if (c.identity) sub = `<span class="reveal-tag"><i class="ph ph-lock-simple-open" aria-hidden="true"></i> Revealed</span>${c.identity.handle ? ` ${esc(c.identity.handle)}` : ''}`;
   else if (state.round.over) sub = 'Stayed anonymous';
-  else sub = `${c.score}% match${c.rank ? '' : ', no longer in your five'}. See their answers`;
+  else sub = `${c.score}% match${c.kept ? ', kept' : c.rank ? '' : ', no longer in your five'}. See their answers`;
   head.innerHTML = `
     <button class="icon-btn back" data-action="close-chat" aria-label="Back to matches"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
     <button class="who-btn" data-action="profile">
       ${auraHtml(c)}
       <span class="min-w-0"><span class="nm" style="display:block">${c.identity ? `${esc(c.identity.name)} <span class="muted small">${esc(c.alias)}</span>` : esc(c.alias)}</span><span class="sub" style="display:block">${sub}</span></span>
-    </button>`;
+    </button>
+    ${keepButtonHtml(c, 'sm')}`;
+}
+
+// ---------- Keeps: one person a day stays with you until the reveal ----------
+
+function keepButtonHtml(c, size) {
+  if (state.round.over || (!c.kept && !c.rank)) return '';
+  const label = c.kept ? 'Kept' : 'Keep';
+  const hint = c.kept ? `${c.alias} stays with you until the reveal` : state.me.canKeep ? `Keep ${c.alias}: they stay with you even if your five changes. One keep a day.` : 'You have used today’s keep';
+  return `<button class="btn keep-btn btn-${size}${c.kept ? ' is-kept' : ''}${!c.kept && !state.me.canKeep ? ' is-spent' : ''}" data-action="keep" data-keep="${c.id}" aria-pressed="${c.kept}" title="${esc(hint)}">
+    <i class="${c.kept ? 'ph-fill' : 'ph'} ph-push-pin" aria-hidden="true"></i> ${label}
+  </button>`;
+}
+
+async function toggleKeep(id) {
+  const c = state.contacts.find((x) => x.id === id);
+  if (!c) return;
+  if (c.kept) return confirmRelease(c);
+  if (!state.me.canKeep) {
+    const next = dayStartAt(state.round.today + 1) - now();
+    return toast(state.round.today < state.round.days ? `One keep a day. Your next one is in ${countdown(next)}.` : 'You have used your last keep.');
+  }
+  await setKeep(c, true);
+  toast(`Kept ${c.alias}. They stay with you until the reveal.`);
+}
+
+async function setKeep(c, keep) {
+  try {
+    applyMe(await api('/api/keep', { method: 'POST', body: { id: c.id, keep } }));
+  } catch (err) {
+    return toast(err.message);
+  }
+  renderList();
+  renderChatHead();
+}
+
+function confirmRelease(c) {
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <h2>Let ${esc(c.alias)} go?</h2>
+    <p class="sub" style="margin: 0">${c.lastMessage ? 'Your conversation stays in Messages.' : 'They go back into the pool, and only come back if they make your five again.'} ${c.keptDay === state.round.today ? 'You can keep someone else today instead.' : state.me.canKeep ? '' : 'This does not give you another keep today.'}</p>
+    <button class="btn btn-primary btn-md btn-block" data-release>Let go</button>
+    <button class="btn btn-ghost btn-md btn-block" data-close>Keep them</button>`;
+  $('[data-close]', el).addEventListener('click', closeSheet);
+  $('[data-release]', el).addEventListener('click', async () => {
+    closeSheet();
+    await setKeep(c, false);
+  });
+  openSheet(el, 'Let go');
 }
 
 function introHtml(c) {
@@ -1227,9 +1280,11 @@ function openProfileOf(c) {
     ${why.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Why you matched</div><div class="common">${why.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
     ${watch.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Worth talking about</div><div class="common">${watch.map((t) => `<span class="chip chip-quiet">${esc(t)}</span>`).join('')}</div></div>` : ''}
     <div class="prompts">${prompts.map((p) => (state.round.over ? `<div class="prompt"><span class="q">${esc(p.q.prompt)}</span><span class="a">${esc(p.label)}</span></div>` : promptButton(p))).join('')}</div>
+    ${keepButtonHtml(c, 'md btn-block')}
     <button class="btn btn-ghost btn-md btn-block" data-close>Close</button>`;
   $('[data-close]', el).addEventListener('click', closeSheet);
   el.addEventListener('click', (e) => {
+    if (e.target.closest('[data-keep]')) closeSheet();
     const p = e.target.closest('[data-quote]');
     if (!p) return;
     closeSheet();
@@ -1401,6 +1456,8 @@ document.addEventListener('click', (e) => {
       const q = todayQuestion();
       return q && openNewQuestions([q], 'Today’s question');
     }
+    case 'keep':
+      return toggleKeep(e.target.closest('[data-keep]').dataset.keep);
     case 'catch-up':
       return openNewQuestions(missedQuestions(), 'Earlier questions');
     case 'menu':

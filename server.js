@@ -76,12 +76,17 @@ function recompute(roundId) {
   const pool = roundUsers(roundId);
   for (const u of pool) {
     const before = JSON.stringify(matchCache.get(u.id) || []);
-    const after = topMatches(u, pool);
+    // People you have kept sit outside your five, so the five keeps refreshing.
+    const kept = keptIds(u);
+    const after = topMatches(u, pool.filter((x) => !kept.has(x.id)));
     matchCache.set(u.id, after);
     if (before !== JSON.stringify(after)) push(u.id, 'refresh');
   }
 }
 const currentMatches = (u) => matchCache.get(u.id) || [];
+// One keep per day: a kept person stays with you until the reveal, whatever the scores do.
+const keptIds = (u) => new Set((u.keeps || []).map((k) => k.id));
+const keptToday = (u, round) => (u.keeps || []).some((k) => k.day === today(round));
 
 function thread(a, b) {
   return db.threads[pairKey(a, b)];
@@ -98,6 +103,7 @@ function contactsFor(me) {
   const over = isOver(round);
   const current = over ? [] : currentMatches(me);
   const ids = new Set(current.map((m) => m.id));
+  for (const k of me.keeps || []) ids.add(k.id);
   for (const key of Object.keys(db.threads)) {
     const [a, b] = key.split('|');
     if (a === me.id) ids.add(b);
@@ -119,6 +125,8 @@ function contactsFor(me) {
       why: fit.why,
       watch: fit.watch,
       rank: rank === -1 ? null : rank + 1,
+      kept: (me.keeps || []).some((k) => k.id === o.id),
+      keptDay: (me.keeps || []).find((k) => k.id === o.id)?.day ?? null,
       talked: talked(me.id, otherId),
       lastMessage: last ? { from: last.from === me.id ? 'me' : 'them', parts: last.parts, at: last.at } : null,
       unread: t ? t.messages.filter((m) => m.from !== me.id && m.at > (t.readAt?.[me.id] || 0)).length : 0,
@@ -144,7 +152,7 @@ function canMessage(me, otherId) {
   const other = userById(otherId);
   if (!other || other.roundId !== me.roundId || other.id === me.id) return false;
   if (thread(me.id, otherId)) return true;
-  return !isOver(roundById(me.roundId)) && currentMatches(me).some((m) => m.id === otherId);
+  return !isOver(roundById(me.roundId)) && (currentMatches(me).some((m) => m.id === otherId) || keptIds(me).has(otherId));
 }
 
 // ---------- Round timers ----------
@@ -219,6 +227,7 @@ function meView(me) {
       name: me.name,
       censorNames: [me.name, ...me.otherNames, me.handle].filter(Boolean),
       answers: me.answers,
+      canKeep: !isOver(round) && !keptToday(me, round),
     },
     round: roundView(round),
     contacts: contactsFor(me),
@@ -292,6 +301,7 @@ const MIME = {
   '.svg': 'image/svg+xml',
 };
 const STATIC_ROOTS = [
+  ['/vendor/phosphor-fill/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'fill')],
   ['/vendor/phosphor/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'regular')],
   ['/shared/', path.join(__dirname, 'lib')],
   ['/', PUBLIC],
@@ -351,6 +361,25 @@ async function handleApi(req, res, url) {
     const answers = parseAnswers((await readBody(req)).answers, today(round));
     if (!answers) return send(res, 400, { error: 'Those answers did not look right.' });
     Object.assign(me.answers, answers);
+    save();
+    recompute(round.id);
+    return send(res, 200, meView(me));
+  }
+
+  // Keep someone from your five (one a day), or let a kept person go.
+  if (req.method === 'POST' && p === '/api/keep') {
+    const round = roundById(me.roundId);
+    if (isOver(round)) return send(res, 400, { error: 'This round has ended.' });
+    const body = await readBody(req);
+    me.keeps ||= [];
+    if (body.keep === false) {
+      me.keeps = me.keeps.filter((k) => k.id !== body.id);
+    } else {
+      if (keptIds(me).has(body.id)) return send(res, 200, meView(me));
+      if (!currentMatches(me).some((m) => m.id === body.id)) return send(res, 400, { error: 'You can only keep someone in your five.' });
+      if (keptToday(me, round)) return send(res, 409, { error: 'You have already kept someone today.' });
+      me.keeps.push({ id: body.id, day: today(round) });
+    }
     save();
     recompute(round.id);
     return send(res, 200, meView(me));

@@ -472,6 +472,17 @@ button.prompt .reply {
 .five-item .pc { font-size: 0.6875rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; margin-top: -0.15rem; }
 .five-item { align-content: start; grid-template-rows: auto 2.4em auto; }
 .five-item[aria-current="true"] .nm { color: var(--accent); }
+.aura-wrap { position: relative; display: inline-grid; }
+.kept-badge {
+  position: absolute; right: -2px; bottom: -2px; width: 1.35rem; height: 1.35rem; border-radius: 999px;
+  display: grid; place-items: center; font-size: 0.75rem; color: #fff; background: var(--accent); box-shadow: 0 0 0 2px var(--bg);
+}
+.kept-row { justify-content: flex-start; }
+.list h3 .muted { font-weight: 600; margin-left: 0.2rem; }
+.keep-btn { gap: 0.35rem; background: var(--accent); color: var(--accent-ink); }
+.chat-head .keep-btn { margin-left: auto; flex: none; }
+.keep-btn.is-kept { background: var(--accent-soft); color: var(--accent); box-shadow: none; }
+.keep-btn.is-spent { opacity: 0.55; }
 
 .contact {
   width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.8rem; align-items: center;
@@ -615,7 +626,7 @@ button.prompt .reply {
   position: fixed; left: 50%; top: calc(4.6rem + env(safe-area-inset-top)); z-index: 60;
   transform: translate(-50%, -12px); opacity: 0; pointer-events: none;
   background: var(--text); color: var(--bg); padding: 0.65rem 1.1rem; border-radius: 999px; font-size: 0.9375rem; font-weight: 600;
-  box-shadow: var(--shadow); white-space: nowrap;
+  box-shadow: var(--shadow); width: max-content; max-width: calc(100vw - 2rem); text-align: center; text-wrap: balance; border-radius: 22px;
   transition: opacity 250ms var(--ease), transform 350ms var(--ease);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
