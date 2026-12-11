@@ -146,7 +146,8 @@ test('assigned names suit the gender, are unique, and never anyone\'s real name'
   for (let i = 0; i < 40; i++) {
     const gender = i % 2 ? 'man' : 'woman';
     const name = i === 0 ? 'Maya' : i === 1 ? 'Eli' : 'Person' + i;
-    const me = { name, otherNames: i === 2 ? ['Grace'] : [], gender };
+    // Real names already in the round are avoided (Grace is a nickname of the first person).
+    const me = { name, otherNames: i === 0 ? ['Grace'] : [], gender };
     const { alias } = makeAlias(me, others);
     assert.ok(NAMES[gender].includes(alias.split(' ')[0]), alias);
     others.push({ ...me, alias });

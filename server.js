@@ -13,18 +13,41 @@ const PORT = Number(process.env.PORT) || 3000;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
 const PUBLIC = path.join(__dirname, 'public');
 
-const core = createCore({
+const coreOptions = {
   roundMinutes: Number(process.env.ROUND_MINUTES) || undefined,
   joinDays: Number(process.env.JOIN_DAYS) || undefined,
   demoUsers: Number(process.env.DEMO_USERS) || 0,
   randomId: (n) => crypto.randomBytes(n).toString('base64url'),
-  load: () => JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')),
-  persist: (db) => {
-    fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
-    fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db));
-    fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
-  },
-});
+};
+
+// State lives in Postgres when DATABASE_URL is set (needed on hosts whose
+// disk is wiped on restart, like Render's free plan), otherwise in a JSON file.
+async function openStorage() {
+  if (process.env.DATABASE_URL) {
+    const { openStore } = require('./lib/pgstore');
+    const store = await openStore(process.env.DATABASE_URL, { ssl: process.env.DATABASE_SSL });
+    return { label: 'Postgres', load: () => store.initial, persist: store.persist, close: store.close };
+  }
+  // A missing file means a fresh start; an unreadable one stops the server.
+  let initial = null;
+  try {
+    initial = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw new Error(`${DATA_FILE} could not be read: ${err.message}`);
+  }
+  return {
+    label: DATA_FILE,
+    load: () => initial,
+    persist: (db) => {
+      fs.mkdirSync(path.dirname(DATA_FILE), { recursive: true });
+      fs.writeFileSync(DATA_FILE + '.tmp', JSON.stringify(db));
+      fs.renameSync(DATA_FILE + '.tmp', DATA_FILE);
+    },
+    close: () => {},
+  };
+}
+
+let core = null;
 
 // ---------- HTTP ----------
 
@@ -123,12 +146,40 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-if (require.main === module) {
+async function start() {
+  // If the database can't be read, stop: starting empty would overwrite real data.
+  const storage = await openStorage();
+  core = createCore({ ...coreOptions, load: storage.load, persist: storage.persist });
+
+  // Render (and most hosts) send SIGTERM before stopping the app: save first.
+  let stopping = false;
+  for (const signal of ['SIGTERM', 'SIGINT']) {
+    process.on(signal, async () => {
+      if (stopping) return;
+      stopping = true;
+      server.close();
+      try {
+        await core.flush();
+        await storage.close();
+      } catch (err) {
+        console.error('Could not save before stopping:', err.message);
+      }
+      process.exit(0);
+    });
+  }
+
   server.listen(PORT, () => {
     const mins = core.ROUND_MS / 60000;
-    const demo = Number(process.env.DEMO_USERS) || 0;
-    console.log(`What's Left on http://localhost:${PORT}  (rounds last ${mins} min, a new question every ${+(core.DAY_MS / 60000).toFixed(2)} min${demo ? `, ${demo} demo people per round` : ''})`);
+    const demo = coreOptions.demoUsers;
+    console.log(`What's Left on http://localhost:${PORT}  (rounds last ${mins} min, a new question every ${+(core.DAY_MS / 60000).toFixed(2)} min${demo ? `, ${demo} demo people per round` : ''}; saving to ${storage.label})`);
   });
 }
 
-module.exports = { server, core };
+if (require.main === module) {
+  start().catch((err) => {
+    console.error('Could not start:', err.message);
+    process.exit(1);
+  });
+}
+
+module.exports = { server, start };

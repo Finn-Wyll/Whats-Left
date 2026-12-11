@@ -1,4 +1,4 @@
-# Render Blueprint: one free web service.
+# Render Blueprint: one free web service, with its data in a free Neon (or Supabase) Postgres.
 # In Render: New > Blueprint, pick this repository, then Apply. It deploys from main.
 services:
   - type: web
@@ -13,6 +13,11 @@ services:
     envVars:
       - key: NODE_VERSION
         value: "22"
+      # The free plan's disk is wiped on every restart, so state is kept in
+      # Postgres. Render asks for this value when you create the Blueprint:
+      # paste your Neon connection string.
+      - key: DATABASE_URL
+        sync: false
       # Feedback settings: 12 demo people to talk to, and a 24-hour round,
       # so each of the 30 "days" lasts 48 minutes. Remove both for real rounds.
       - key: DEMO_USERS

@@ -32,25 +32,40 @@ Settings (environment variables):
 | `ROUND_MINUTES` | `43200` (30 days) | Length of a round. It is split into one day per daily question, so shorter values speed everything up for testing. |
 | `JOIN_DAYS` | `7` | For how many days a round takes new people |
 | `DEMO_USERS` | `0` | Seed this many demo people into each new round. Demo people answer randomly and send canned replies. Local testing only. |
-| `DATA_FILE` | `data/db.json` | Where state is saved |
+| `DATA_FILE` | `data/db.json` | Where state is saved when there's no database |
+| `DATABASE_URL` | none | A Postgres connection string (Neon, Supabase, or any other). When set, state is saved there instead of the file, and the app won't start if it can't reach the database |
+| `DATABASE_SSL` | `verify` | `no-verify` for Supabase; `off` for a local database without SSL |
 
 ## Deploy for free on Render
 
-The repo includes a `render.yaml` blueprint.
+The app runs on Render's free plan, with its data in a free Postgres database. Render's free disk is wiped on every restart, and the free app restarts whenever it has been idle for about 15 minutes, so the data has to live elsewhere.
 
+**1. Create the database (Neon).**
+1. Sign up at [neon.tech](https://neon.tech) and create a project. Any region close to your Render region is fine.
+2. On the project dashboard, click **Connect** and copy the connection string. It looks like `postgresql://user:password@ep-....neon.tech/neondb?sslmode=require`.
+
+The app creates its own table the first time it starts. Neon's free plan keeps your data while the database idles: the database pauses after a few minutes without queries and wakes on the next one in under a second.
+
+**2. Deploy on Render.**
 1. Sign in at [render.com](https://render.com) with GitHub, and give Render access to this repository.
-2. Choose **New > Blueprint**, pick this repository, then **Apply**. It deploys from `main`, and redeploys on every push to `main`.
-3. When the build finishes, Render gives you a public `onrender.com` link.
+2. Choose **New > Blueprint**, pick this repository, and when Render asks for `DATABASE_URL`, paste the Neon connection string. Then **Apply**. It deploys from `main`, and redeploys on every push to `main`.
+3. When the build finishes, Render gives you a public `onrender.com` link. The log line `saving to Postgres` confirms the database is in use.
 
-The blueprint sets `DEMO_USERS=12` and `ROUND_MINUTES=1440`, so a visitor has people to talk to and a new question every 48 minutes. Change or remove them under the service's **Environment** tab.
+**3. Keep it awake (optional, recommended).** A free Render app sleeps after about 15 minutes without visitors, and the next visit takes up to a minute. Data is safe either way, but a sleeping app also misses nothing: days and the reveal are worked out from timestamps. To avoid the slow first visit, add a free monitor at [UptimeRobot](https://uptimerobot.com) that loads your `onrender.com` link every 5 minutes. Render's free plan includes 750 hours a month, enough for one app running all month.
 
-What to expect on the free plan:
-- After about 15 minutes without visitors the service sleeps, and the next visit takes up to a minute to load.
-- Its disk is reset on every restart or deploy, so accounts and chats start over. Anyone signed in is sent back to the start page.
+**Using Supabase instead.** It works the same way, with two differences:
+- In Supabase, click **Connect** and copy the **Session pooler** connection string. The direct connection only works over IPv6, which Render doesn't support.
+- Also set `DATABASE_SSL=no-verify` on Render. Supabase's certificate isn't in Node's default trust list, so the app encrypts the connection without checking the certificate.
+
+Note that free Supabase projects pause after about a week without activity and have to be restored by hand, which is why Neon is the default here.
+
+**Settings for a test run versus a real round.** The blueprint sets `DEMO_USERS=12` and `ROUND_MINUTES=1440`, so a visitor has people to talk to and a new question every 48 minutes. For a real round with your friends, delete both under the service's **Environment** tab: rounds then last 30 days, with no demo people. Any round already running keeps its length; the change applies to the next round. Without `DATABASE_URL`, the app saves to `data/db.json` instead, which is fine locally.
 
 ## How it's built
 
-- `server.js`: a plain Node HTTP server, with no framework. It serves the JSON API, pushes live updates over Server-Sent Events, runs the round timers and saves state to a JSON file.
+- `server.js`: a plain Node HTTP server, with no framework. It serves the JSON API and static files, pushes live updates over Server-Sent Events, and saves state to Postgres or a JSON file. Before stopping it saves the latest state.
+- `lib/core.js`: everything the app does (rounds, matching, chat, keeps, demo people), independent of where it runs.
+- `lib/pgstore.js`: keeps the state as one JSON document in Postgres.
 - `lib/match.js`: who can match (man and woman only) and the compatibility score. It isn't plain similarity: values and life plans should match, plan-making works best as a complement, conflict style, making up and attachment use pairing tables, and dealbreakers (serious vs casual, wanting kids someday) sink a score without hiding anyone. Each match comes with "why you matched" and "worth talking about" reasons. The research and sources are in [docs/matching-research.md](docs/matching-research.md).
 - `lib/alias.js`: the assigned first names, picked by gender, never anyone's real name, with different initials where possible.
 - `lib/censor.js`: name and contact redaction. The browser loads the same file to warn you as you type.
