@@ -5,13 +5,17 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { QUESTIONS, DROP_COUNT, BY_ID, isValidAnswer, answerLabel, publicQuestion } = require('./lib/questions');
+const { QUESTIONS, SIGNUP, DAILY, DAYS, BY_ID, isValidAnswer, answerLabel, publicQuestion } = require('./lib/questions');
 const { topMatches, compatibility } = require('./lib/match');
 const { censor } = require('./lib/censor');
 const { makeAlias } = require('./lib/alias');
 
 const PORT = Number(process.env.PORT) || 3000;
-const ROUND_MS = (Number(process.env.ROUND_MINUTES) || 3 * 24 * 60) * 60 * 1000;
+const ROUND_MS = (Number(process.env.ROUND_MINUTES) || 30 * 24 * 60) * 60 * 1000;
+// A round has one "day" per daily question: 30 real days by default.
+const DAY_MS = ROUND_MS / DAYS;
+// New people can join during the first JOIN_DAYS days; after that they start the next round.
+const JOIN_DAYS = Math.min(DAYS, Number(process.env.JOIN_DAYS) || 7);
 const DEMO_USERS = Number(process.env.DEMO_USERS) || 0;
 const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data', 'db.json');
 const PUBLIC = path.join(__dirname, 'public');
@@ -42,19 +46,18 @@ const roundById = (rid) => db.rounds.find((r) => r.id === rid);
 const roundUsers = (rid) => db.users.filter((u) => u.roundId === rid);
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
-// A round lasts ROUND_MS. Question drops land at 0, 1/3 and 2/3.
-// New people can join until the last drop; after that they start a new round.
-function dropTimes(round) {
-  return Array.from({ length: DROP_COUNT }, (_, i) => round.startsAt + Math.round((ROUND_MS * i) / DROP_COUNT));
+// Day n's question opens at the start of day n. Day 1 opens when the round starts.
+const dayStart = (round, n) => round.startsAt + Math.round((n - 1) * DAY_MS);
+function today(round, now = Date.now()) {
+  if (now < round.startsAt) return 0;
+  return Math.min(DAYS, Math.floor((now - round.startsAt) / DAY_MS) + 1);
 }
-function unlockedDrop(round, now = Date.now()) {
-  return dropTimes(round).filter((t) => t <= now).length - 1;
-}
+const joinUntil = (round) => dayStart(round, JOIN_DAYS + 1);
 const isOver = (round, now = Date.now()) => now >= round.endsAt;
 
 function openRound() {
   const now = Date.now();
-  let round = db.rounds.find((r) => now < dropTimes(r)[DROP_COUNT - 1]);
+  let round = db.rounds.find((r) => now < joinUntil(r));
   if (!round) {
     round = { id: id(), startsAt: now, endsAt: now + ROUND_MS };
     db.rounds.push(round);
@@ -89,7 +92,7 @@ function talked(a, b) {
 }
 
 // Everyone a user can see: their current five, plus anyone they already have
-// a conversation with (matches shift as new questions drop; talks don't vanish).
+// a conversation with (matches shift as daily answers come in; talks don't vanish).
 function contactsFor(me) {
   const round = roundById(me.roundId);
   const over = isOver(round);
@@ -107,6 +110,7 @@ function contactsFor(me) {
     const rank = current.findIndex((m) => m.id === otherId);
     const revealed = over && talked(me.id, otherId);
     const fit = compatibility(me, o);
+    const todayQ = !over && DAILY[today(round) - 1];
     return {
       id: o.id,
       alias: o.alias,
@@ -118,11 +122,22 @@ function contactsFor(me) {
       talked: talked(me.id, otherId),
       lastMessage: last ? { from: last.from === me.id ? 'me' : 'them', parts: last.parts, at: last.at } : null,
       unread: t ? t.messages.filter((m) => m.from !== me.id && m.at > (t.readAt?.[me.id] || 0)).length : 0,
-      // Their answers are their profile. Only questions both of you have reached.
-      answers: o.answers,
+      // Their answers are their profile. You only see their answer to a daily
+      // question once you have answered it yourself (everything shows at the reveal).
+      answers: visibleAnswers(me, o, over),
+      answeredToday: todayQ ? o.answers[todayQ.id] !== undefined : false,
       identity: revealed ? { name: o.name, handle: o.handle } : null,
     };
   });
+}
+
+function visibleAnswers(me, o, over) {
+  const out = {};
+  for (const [qid, v] of Object.entries(o.answers)) {
+    const q = BY_ID.get(qid);
+    if (q && (over || q.day === 0 || me.answers[qid] !== undefined)) out[qid] = v;
+  }
+  return out;
 }
 
 function canMessage(me, otherId) {
@@ -134,17 +149,24 @@ function canMessage(me, otherId) {
 
 // ---------- Round timers ----------
 
+// Wake up at the next day boundary (or the reveal), then schedule the one after.
+// One timer at a time: setTimeout can't wait a whole month in one go.
+const timers = new Map();
 function schedule(round) {
+  clearTimeout(timers.get(round.id));
   const now = Date.now();
-  const at = [...dropTimes(round).slice(1), round.endsAt];
-  for (const t of at) {
-    if (t <= now) continue;
-    setTimeout(() => {
+  const boundaries = [...Array.from({ length: DAYS - 1 }, (_, i) => dayStart(round, i + 2)), round.endsAt];
+  const next = boundaries.find((t) => t > now);
+  if (!next) return;
+  const wait = Math.min(next - now + 50, 2 ** 31 - 1);
+  timers.set(round.id, setTimeout(() => {
+    if (Date.now() >= next) {
       if (DEMO_USERS) demoAnswer(round);
       recompute(round.id);
       for (const u of roundUsers(round.id)) push(u.id, 'refresh');
-    }, t - now + 50);
-  }
+    }
+    schedule(round);
+  }, wait));
 }
 
 // ---------- Real-time ----------
@@ -178,8 +200,10 @@ function roundView(round) {
   return {
     startsAt: round.startsAt,
     endsAt: round.endsAt,
-    drops: dropTimes(round),
-    unlocked: unlockedDrop(round),
+    days: DAYS,
+    dayMs: DAY_MS,
+    today: today(round),
+    joinUntil: joinUntil(round),
     over: isOver(round),
     people: roundUsers(round.id).length,
   };
@@ -222,12 +246,12 @@ function parseProfile(body) {
   return { profile: { name, handle, otherNames, gender } };
 }
 
-function parseAnswers(answers, maxDrop) {
+function parseAnswers(answers, maxDay) {
   if (!answers || typeof answers !== 'object') return null;
   const out = {};
   for (const [qid, v] of Object.entries(answers)) {
     const q = QUESTIONS.find((x) => x.id === qid);
-    if (!q || q.drop > maxDrop || !isValidAnswer(qid, v)) return null;
+    if (!q || q.day > maxDay || !isValidAnswer(qid, v)) return null;
     out[qid] = v;
   }
   return out;
@@ -304,8 +328,8 @@ async function handleApi(req, res, url) {
     const { profile, error } = parseProfile(body);
     if (error) return send(res, 400, { error });
     const round = openRound();
-    const answers = parseAnswers(body.answers, unlockedDrop(round));
-    const needed = QUESTIONS.filter((q) => q.drop <= unlockedDrop(round));
+    const answers = parseAnswers(body.answers, today(round));
+    const needed = SIGNUP;
     if (!answers) return send(res, 400, { error: 'Those answers did not look right.' });
     if (needed.some((q) => answers[q.id] === undefined)) {
       return send(res, 409, { error: 'New questions just opened. Answer them to join.', code: 'more_questions' });
@@ -324,7 +348,7 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && p === '/api/answers') {
     const round = roundById(me.roundId);
     if (isOver(round)) return send(res, 400, { error: 'This round has ended.' });
-    const answers = parseAnswers((await readBody(req)).answers, unlockedDrop(round));
+    const answers = parseAnswers((await readBody(req)).answers, today(round));
     if (!answers) return send(res, 400, { error: 'Those answers did not look right.' });
     Object.assign(me.answers, answers);
     save();
@@ -389,7 +413,8 @@ async function handleApi(req, res, url) {
       const other = userById(otherId);
       // Replying to one of their answers: the quote is built here, from their answer.
       const q = BY_ID.get(body.quote);
-      const quote = q && other.answers[q.id] !== undefined ? { prompt: q.prompt, answer: answerLabel(q, other.answers[q.id]) } : undefined;
+      const canSee = q && (q.day === 0 || isOver(round) || me.answers[q.id] !== undefined);
+      const quote = canSee && other.answers[q.id] !== undefined ? { prompt: q.prompt, answer: answerLabel(q, other.answers[q.id]) } : undefined;
       const revealed = isOver(round) && talked(me.id, otherId);
       const { parts, redacted } = revealed ? { parts: [{ t: text }], redacted: false } : censor(text, [me.name, ...me.otherNames, me.handle]);
       // Replying to an earlier message in this conversation.
@@ -422,9 +447,9 @@ const DEMO_LINES = [
   '😂',
 ];
 const rand = (n) => Math.floor(Math.random() * n);
-function randomAnswers(maxDrop) {
+function randomAnswers(maxDay) {
   const out = {};
-  for (const q of QUESTIONS) if (q.drop <= maxDrop) out[q.id] = rand(q.type === 'scale' ? 5 : q.options.length);
+  for (const q of QUESTIONS) if (q.day <= maxDay) out[q.id] = rand(q.type === 'scale' ? 5 : q.options.length);
   return out;
 }
 function seedDemo(round) {
@@ -433,14 +458,14 @@ function seedDemo(round) {
     db.users.push({
       id: id(), token: crypto.randomBytes(24).toString('base64url'), roundId: round.id, createdAt: Date.now(), demo: true,
       name, handle: '@' + name.toLowerCase() + '.demo', otherNames: [], gender: GENDERS[i % 2],
-      answers: randomAnswers(0), ...makeAlias(roundUsers(round.id)),
+      answers: randomAnswers(today(round)), ...makeAlias(roundUsers(round.id)),
     });
   }
   recompute(round.id);
 }
 function demoAnswer(round) {
-  const drop = unlockedDrop(round);
-  for (const u of roundUsers(round.id)) if (u.demo) u.answers = { ...randomAnswers(drop), ...u.answers };
+  const day = today(round);
+  for (const u of roundUsers(round.id)) if (u.demo) u.answers = { ...randomAnswers(day), ...u.answers };
   save();
 }
 function demoReply(bot, to) {
@@ -482,7 +507,7 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   server.listen(PORT, () => {
     const mins = ROUND_MS / 60000;
-    console.log(`What's Left on http://localhost:${PORT}  (rounds last ${mins} min${DEMO_USERS ? `, ${DEMO_USERS} demo people per round` : ''})`);
+    console.log(`What's Left on http://localhost:${PORT}  (rounds last ${mins} min, ${DAYS} questions, one every ${+(DAY_MS / 60000).toFixed(2)} min${DEMO_USERS ? `, ${DEMO_USERS} demo people per round` : ''})`);
   });
 }
 

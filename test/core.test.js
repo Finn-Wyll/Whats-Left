@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { censor } = require('../lib/censor');
 const { compatible, compatibility, score, topMatches } = require('../lib/match');
-const { QUESTIONS, BY_ID, publicQuestion } = require('../lib/questions');
+const { QUESTIONS, SIGNUP, DAILY, DAYS, BY_ID, publicQuestion } = require('../lib/questions');
 
 const hidden = (text, names) => censor(text, names).parts.filter((p) => p.r).length;
 
@@ -129,4 +129,12 @@ test('scoring ignores questions only one person answered', () => {
   const a = person('a', 'man', { intent: 0, value: 1 });
   const b = person('b', 'woman', { intent: 0, value: 1, politics: 2 });
   assert.strictEqual(score(a, b), 100);
+});
+
+test('ten sign-up questions, then one question a day for a month', () => {
+  assert.strictEqual(SIGNUP.length, 10);
+  assert.strictEqual(DAYS, 30);
+  assert.deepStrictEqual(DAILY.map((q) => q.day), Array.from({ length: 30 }, (_, i) => i + 1));
+  assert.ok(SIGNUP.every((q) => q.day === 0));
+  assert.strictEqual(new Set(QUESTIONS.map((q) => q.id)).size, QUESTIONS.length);
 });

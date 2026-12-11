@@ -210,16 +210,16 @@ function initLanding() {
     .then(({ questions, round }) => {
       state.questions = questions;
       state.round = round;
-      const next = round.drops.find((t) => t > Date.now());
       const people = round.people === 1 ? '1 person has' : `${round.people} people have`;
-      // The copy assumes three-day rounds; describe shorter test rounds honestly.
+      // The copy assumes month-long rounds; describe shorter test rounds honestly.
       const len = round.endsAt - round.startsAt;
-      if (Math.abs(len - 3 * 86400000) > 60000) {
+      if (Math.abs(len - 30 * 86400000) > 60000) {
         $('#round .title').textContent = `Every round runs for ${countdown(len)}.`;
-        const labels = ['Start', 'A third in', 'Two thirds in', 'End'];
-        document.querySelectorAll('#round .tl-when').forEach((el, i) => (el.textContent = labels[i]));
+        const last = document.querySelectorAll('#round .tl-when');
+        last[last.length - 1].textContent = 'End';
       }
-      live.innerHTML = `<i class="ph ph-hourglass-medium" aria-hidden="true"></i> This round: ${people} joined. ${next ? `New questions in ${countdown(next - Date.now())}.` : `Reveal in ${countdown(round.endsAt - Date.now())}.`}`;
+      const joining = round.joinUntil > Date.now() ? ` Joining closes in ${countdown(round.joinUntil - Date.now())}.` : '';
+      live.innerHTML = `<i class="ph ph-hourglass-medium" aria-hidden="true"></i> This round: ${people} joined, ${round.today ? `day ${round.today} of ${round.days}` : 'starting soon'}.${joining}`;
     })
     .catch(() => {});
 
@@ -283,7 +283,7 @@ async function startOnboarding() {
   const data = await api('/api/questions');
   state.questions = data.questions;
   state.round = data.round;
-  const qs = state.questions.filter((q) => q.drop <= data.round.unlocked);
+  const qs = state.questions.filter((q) => q.day === 0);
   flow.steps = ['name', 'gender', ...qs.map((q) => q.id), 'done'];
   flow.index = 0;
   show('onboarding');
@@ -425,11 +425,11 @@ function doneStep() {
       openApp({ celebrate: true });
     } catch (err) {
       if (err.code === 'more_questions') {
-        // A question drop landed while they were answering: add the new ones.
+        // The sign-up questions changed while they were answering: add the new ones.
         const data = await api('/api/questions');
         state.questions = data.questions;
         state.round = data.round;
-        const extra = state.questions.filter((q) => q.drop <= data.round.unlocked && flow.answers[q.id] === undefined).map((q) => q.id);
+        const extra = state.questions.filter((q) => q.day === 0 && flow.answers[q.id] === undefined).map((q) => q.id);
         flow.steps.splice(flow.steps.length - 1, 0, ...extra);
         flow.index = flow.steps.length - 1 - extra.length;
         toast('New questions just opened');
@@ -447,7 +447,7 @@ function doneStep() {
 
 let events = null;
 let ticker = null;
-let lastUnlocked = null;
+let lastToday = null;
 let lastOver = null;
 
 async function openApp({ celebrate = false } = {}) {
@@ -460,7 +460,7 @@ async function openApp({ celebrate = false } = {}) {
       throw err;
     }
   }
-  lastUnlocked = state.round.unlocked;
+  lastToday = state.round.today;
   lastOver = state.round.over;
   renderList();
   renderChat();
@@ -511,9 +511,9 @@ async function refresh() {
   }
   renderList();
   renderChatHead();
-  if (state.round.unlocked !== lastUnlocked) {
-    if (state.round.unlocked > lastUnlocked) toast('New questions are open');
-    lastUnlocked = state.round.unlocked;
+  if (state.round.today !== lastToday) {
+    if (state.round.today > lastToday && !state.round.over) toast(`Day ${state.round.today}: a new question is here`);
+    lastToday = state.round.today;
   }
   if (state.round.over && !lastOver) {
     lastOver = true;
@@ -537,19 +537,27 @@ function tick() {
     return;
   }
   pill.innerHTML = `<span class="clock-ring" style="--p:${p.toFixed(4)}" aria-hidden="true"></span> Reveal in ${countdown(r.endsAt - t)}`;
-  const nextDrop = r.drops.find((d) => d > t);
-  const unlocked = r.drops.filter((d) => d <= t).length - 1;
-  if (unlocked > r.unlocked) {
-    r.unlocked = unlocked;
+  const day = dayAt(t);
+  if (day > r.today) {
+    r.today = day;
     scheduleRefresh();
   }
-  const dropEl = $('#next-drop');
-  if (dropEl) dropEl.textContent = nextDrop ? `More questions open in ${countdown(nextDrop - t)}.` : 'No more questions this round.';
+  const nextEl = $('#next-q');
+  if (nextEl) nextEl.textContent = day < r.days ? `Next in ${countdown(dayStartAt(day + 1) - t)}` : 'Last question';
 }
 
-function pendingQuestions() {
+// Day n's question opens at the start of day n; day 1 opens when the round starts.
+const dayStartAt = (n) => state.round.startsAt + Math.round((n - 1) * state.round.dayMs);
+function dayAt(t) {
+  const r = state.round;
+  if (t < r.startsAt) return 0;
+  return Math.min(r.days, Math.floor((t - r.startsAt) / r.dayMs) + 1);
+}
+const todayQuestion = () => state.questions.find((q) => q.day === state.round?.today);
+// Earlier daily questions they have not answered (joined late, or skipped a day).
+function missedQuestions() {
   if (!state.round || state.round.over) return [];
-  return state.questions.filter((q) => q.drop <= state.round.unlocked && state.me.answers[q.id] === undefined);
+  return state.questions.filter((q) => q.day > 0 && q.day < state.round.today && state.me.answers[q.id] === undefined);
 }
 
 // Remember positions so reshuffles animate (FLIP with a spring).
@@ -580,15 +588,8 @@ function renderList() {
   const over = state.round.over;
   const five = state.contacts.filter((c) => c.rank).sort((a, b) => a.rank - b.rank);
   const chats = state.contacts.filter((c) => c.lastMessage).sort((a, b) => b.lastMessage.at - a.lastMessage.at);
-  const pending = pendingQuestions();
   let html = '';
-
-  if (pending.length) {
-    html += `<div class="notice">
-      <p><strong>${pending.length} new question${pending.length > 1 ? 's are' : ' is'} open.</strong> Your answers reshuffle who your five are.</p>
-      <button class="btn btn-sm" data-action="answer">Answer now</button>
-    </div>`;
-  }
+  if (!over) html += todayHtml(five);
 
   if (over) {
     const revealed = state.contacts.filter((c) => c.identity);
@@ -609,12 +610,45 @@ function renderList() {
     }
     html += `<h3>Messages</h3>`;
     html += chats.length ? chats.map(contactHtml).join('') : `<p class="list-empty">No conversations yet. Tap someone in your five and reply to one of their answers.</p>`;
-    html += `<p class="list-empty" id="next-drop" style="padding-top: 1.25rem"></p>`;
   }
 
   list.innerHTML = html;
   playFlip(before);
   tick();
+}
+
+// Today's question: answer it, then see how each of your five answered.
+function todayHtml(five) {
+  const q = todayQuestion();
+  if (!q) return '';
+  const mine = state.me.answers[q.id];
+  const missed = missedQuestions().length;
+  const answered = five.filter((c) => c.answeredToday).length;
+  let body;
+  if (mine === undefined) {
+    body = `
+      <div class="today-faces" aria-hidden="true">${five.map((c) => auraHtml(c, 'sm' + (c.answeredToday ? '' : ' ghost'))).join('')}</div>
+      <p class="today-note">${five.length ? `${answered} of your five ${answered === 1 ? 'has' : 'have'} answered. Answer to see theirs.` : 'Answer now. You will see your five’s answers as they come in.'}</p>
+      <button class="btn btn-primary btn-sm" data-action="answer">Answer</button>`;
+  } else {
+    body = `
+      <p class="today-mine"><span>You</span> ${esc(answerLabel(q, mine))}</p>
+      <ul class="today-list">${five.map((c) => {
+        const v = c.answers?.[q.id];
+        const same = v !== undefined && sameAnswer(q, v, mine);
+        return `<li><button class="today-row" data-today="${c.id}" ${v === undefined ? 'disabled' : `aria-label="Reply to ${esc(c.alias)}: ${esc(answerLabel(q, v))}"`}>
+          ${auraHtml(c, 'sm')}
+          <span class="who"><span class="name">${esc(c.alias)}</span><span class="${v === undefined ? 'muted' : 'ans'}">${v === undefined ? 'Not answered yet' : esc(answerLabel(q, v))}</span></span>
+          ${same ? '<i class="ph ph-heart-fill same-mark" aria-label="Same as you"></i>' : v !== undefined ? '<i class="ph ph-arrow-bend-up-left reply-mark" aria-hidden="true"></i>' : ''}
+        </button></li>`;
+      }).join('')}</ul>`;
+  }
+  return `<section class="today" aria-labelledby="today-q">
+    <div class="today-top"><span class="kicker tabular">Day ${state.round.today} of ${state.round.days}</span><span class="muted small tabular" id="next-q"></span></div>
+    <p class="today-prompt" id="today-q">${esc(q.prompt)}</p>
+    ${body}
+    ${missed ? `<button class="today-missed" data-action="catch-up">You missed ${missed} earlier question${missed > 1 ? 's' : ''}. Catch up <i class="ph ph-caret-right" aria-hidden="true"></i></button>` : ''}
+  </section>`;
 }
 
 function fiveHtml(c) {
@@ -1204,8 +1238,7 @@ function openProfileOf(c) {
   openSheet(el, `Answers from ${c.alias}`);
 }
 
-function openNewQuestions() {
-  const qs = pendingQuestions();
+function openNewQuestions(qs, title) {
   if (!qs.length) return;
   const answers = {};
   let i = 0;
@@ -1219,7 +1252,7 @@ function openNewQuestions() {
         render(1);
       }, reduceMotion.matches ? 0 : 240);
     });
-    step.insertAdjacentHTML('afterbegin', `<span class="kicker tabular">New question ${i + 1} of ${qs.length}</span>`);
+    step.insertAdjacentHTML('afterbegin', `<span class="kicker tabular">Day ${qs[i].day}${qs.length > 1 ? `, ${i + 1} of ${qs.length}` : ''}</span>`);
     swapStep(box, step, dir);
   };
   const submit = async () => {
@@ -1228,14 +1261,14 @@ function openNewQuestions() {
       closeSheet();
       renderList();
       renderChatHead();
-      toast('Your five have been updated');
+      toast(qs.length > 1 ? 'Your five have been updated' : 'Here is how your five answered');
     } catch (err) {
       toast(err.message);
       closeSheet();
     }
   };
   currentStep = null;
-  openSheet(box, 'New questions');
+  openSheet(box, title);
   render(1);
 }
 
@@ -1322,6 +1355,12 @@ function signOut() {
 document.addEventListener('click', (e) => {
   const item = e.target.closest('#list [data-id]');
   if (item) return openChat(item.dataset.id);
+  // Tap someone's answer to today's question: open the chat, replying to it.
+  const todayRow = e.target.closest('[data-today]');
+  if (todayRow) {
+    openChat(todayRow.dataset.today);
+    return setQuoting(todayQuestion()?.id);
+  }
   const quote = e.target.closest('#messages [data-quote]');
   if (quote) return setQuoting(quote.dataset.quote);
   const reply = e.target.closest('[data-reply]');
@@ -1358,8 +1397,12 @@ document.addEventListener('click', (e) => {
       return back();
     case 'close-chat':
       return closeChat();
-    case 'answer':
-      return openNewQuestions();
+    case 'answer': {
+      const q = todayQuestion();
+      return q && openNewQuestions([q], 'Today’s question');
+    }
+    case 'catch-up':
+      return openNewQuestions(missedQuestions(), 'Earlier questions');
     case 'menu':
       return openMenu();
     case 'profile': {

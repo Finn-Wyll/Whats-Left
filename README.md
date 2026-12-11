@@ -6,8 +6,9 @@ You answer a few questions and get your **five best-fitting matches**. Everyone 
 
 - **Your name is blacked out.** Type your name, a nickname, your handle, or a spaced-out or number-swapped version of any of them ("s a m", "S4m", "Sammm", "Lindi" for Lindiwe), and the other person sees a black bar. Phone numbers, emails, @handles and links are hidden too. Censoring happens on the server, and redacted text is never sent to the other person (not even its length).
 - **Chat like you would anywhere else.** There's an emoji picker that remembers your recent emoji, and messages of just 1 to 3 emoji show large. You can reply to any message: hover and click the arrow, or swipe the message right on a phone. You can also react with an emoji: six quick reactions or any emoji from the picker, one reaction per person per message, and tap it again to remove it. Replies keep a copy of the original as it was already censored, so a reply can never un-hide a name.
-- **New questions during the round.** A round lasts 3 days. Ten questions on sign-up, seven more a third of the way through and six at two thirds. Each answer re-ranks everyone's five. Conversations you've started stay in your Messages even if that person drops out of your five.
-- **The reveal.** When the round ends, everyone you actually talked to (both of you sent at least one message) sees your first name and handle, and you see theirs, at the same moment.
+- **A question a day for a month.** You answer ten questions to sign up. Once the round starts, a new question opens every day for 30 days. Answer it and you see how each of your five answered, and can reply to any of their answers. You only see someone's answer to a daily question once you've answered it yourself. Missed a day? Catch up from the Today card. Each answer re-ranks everyone's five. Conversations you've started stay in your Messages even if that person drops out of your five.
+- **Joining.** A round takes new people for its first 7 days; after that, newcomers start the next round.
+- **The reveal.** When the month ends, everyone you actually talked to (both of you sent at least one message) sees your first name and handle, and you see theirs, at the same moment.
 
 ## Run it
 
@@ -15,8 +16,8 @@ Needs Node 18+.
 
 ```bash
 npm install
-npm start            # http://localhost:3000, 3-day rounds
-npm run demo         # 6-minute rounds with 12 demo people who reply
+npm start            # http://localhost:3000, month-long rounds
+npm run demo         # 30-minute rounds (a new question every minute) with 12 demo people who reply
 npm test
 ```
 
@@ -27,7 +28,8 @@ Settings (environment variables):
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
-| `ROUND_MINUTES` | `4320` (3 days) | Length of a round |
+| `ROUND_MINUTES` | `43200` (30 days) | Length of a round. It is split into one day per daily question, so shorter values speed everything up for testing. |
+| `JOIN_DAYS` | `7` | For how many days a round takes new people |
 | `DEMO_USERS` | `0` | Seed this many demo people into each new round. Demo people answer randomly and send canned replies. Local testing only. |
 | `DATA_FILE` | `data/db.json` | Where state is saved |
 
@@ -36,7 +38,7 @@ Settings (environment variables):
 - `server.js`: a plain Node HTTP server, with no framework. It serves the JSON API, pushes live updates over Server-Sent Events, runs the round timers and saves state to a JSON file.
 - `lib/match.js`: who can match (man and woman only) and the compatibility score. It isn't plain similarity: values and life plans should match, plan-making works best as a complement, conflict style, making up and attachment use pairing tables, and dealbreakers (serious vs casual, wanting kids someday) sink a score without hiding anyone. Each match comes with "why you matched" and "worth talking about" reasons. The research and sources are in [docs/matching-research.md](docs/matching-research.md).
 - `lib/censor.js`: name and contact redaction. The browser loads the same file to warn you as you type.
-- `lib/questions.js`: the questions and when each set opens.
+- `lib/questions.js`: the ten sign-up questions and the 30 daily ones, in order.
 - `public/`: the single-page client in vanilla JS, with spring-based motion in `spring.js` (interruptible, velocity-aware, and it respects reduced-motion settings).
 
 ## Before real users

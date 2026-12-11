@@ -498,6 +498,43 @@ button.prompt .reply {
 .notice p { margin: 0; font-size: 0.9375rem; }
 .notice .btn { justify-self: start; background: rgb(255 255 255 / 0.95); color: #a81f4c; box-shadow: none; }
 
+/* ---------- Today's question ---------- */
+.today {
+  background: var(--surface); border-radius: 22px; padding: 1rem 1rem 0.9rem; margin: 0 0 0.5rem;
+  box-shadow: var(--shadow-sm); display: grid; gap: 0.65rem;
+}
+.today-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.today .kicker { font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
+.today-prompt { margin: 0; font-family: var(--font-display); font-size: 1.1875rem; font-weight: 650; line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }
+.today-faces { display: flex; padding-left: 0.4rem; }
+.today-faces .aura { margin-left: -0.4rem; box-shadow: 0 0 0 2px var(--surface); }
+.today-note { margin: 0; font-size: 0.875rem; color: var(--muted); }
+.today .btn { justify-self: start; }
+.today-mine { margin: 0; font-size: 0.9375rem; font-weight: 600; display: flex; gap: 0.5rem; align-items: baseline; }
+.today-mine span { font-size: 0.75rem; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 0.1rem 0.5rem; }
+.today-list { list-style: none; margin: 0 -0.4rem; padding: 0; display: grid; }
+.today-row {
+  width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.7rem;
+  padding: 0.45rem 0.4rem; border-radius: 14px; text-align: left; color: inherit; background: none; border: 0; font: inherit; cursor: pointer;
+}
+.today-row:not(:disabled):hover { background: var(--surface-2); }
+.today-row:disabled { cursor: default; }
+.today-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.today-row .who { display: grid; min-width: 0; }
+.today-row .name { font-size: 0.8125rem; color: var(--muted); }
+.today-row .ans, .today-row .muted { font-size: 0.9375rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.today-row .ans { font-weight: 600; }
+.same-mark { color: var(--accent); font-size: 1.05rem; }
+.reply-mark { color: var(--muted); font-size: 1rem; opacity: 0; transition: opacity 0.15s; }
+.today-row:hover .reply-mark, .today-row:focus-visible .reply-mark { opacity: 1; }
+@media (hover: none) { .reply-mark { opacity: 0.7; } }
+.today-missed {
+  justify-self: start; background: none; border: 0; padding: 0.15rem 0; font: inherit; font-size: 0.8125rem; font-weight: 600;
+  color: var(--accent); cursor: pointer; display: inline-flex; align-items: center; gap: 0.25rem;
+}
+.today-faces .aura.ghost { color: var(--muted); }
+.aura.sm { width: 2.1rem; height: 2.1rem; font-size: 0.8rem; }
+
 .list-empty { padding: 0.5rem 0.55rem; font-size: 0.875rem; color: var(--muted); margin: 0; }
 
 @media (prefers-reduced-motion: no-preference) {

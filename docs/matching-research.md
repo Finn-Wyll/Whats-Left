@@ -62,19 +62,23 @@ The first version of What's Left ranked people by plain similarity: the more ans
 
 ## The model in `lib/match.js`
 
+Ten questions are asked at sign-up, so everyone gets a sensible five from day one: intent, children, core value, conflict style, who leads, novelty, social energy, body clock, Saturdays and favourite topic. The other 30 arrive one a day. The heavier, research-backed daily questions are attachment, making up, drinking, politics, relationship beliefs, roles at home, money, ambition, commitment pace and where to live. They are spread between lighter ones (pets, holidays, first dates, food, phones). The lighter ones are mostly there to start conversations, so they carry little weight.
+
 Each question declares a rule:
 
 | Rule | Used for | How it scores |
 | --- | --- | --- |
-| `same` | core value, Saturday, topic, humour | 1 if identical, else 0 (topic gets 0.6 when both are novelty-seekers) |
-| `near` | drinking, money, tidiness, sleep, social energy, texting, space, affection, family, novelty | 1 minus the distance on the 5-point scale |
-| `matrix` | intent, children, conflict style, making up, politics, relationship beliefs | a symmetric table of how well each pair of answers fits |
+| `same` | core value, Saturday, topic, humour, first date, holiday, honesty, restaurant, celebrating good news, what matters most | 1 if identical, else 0 (topic gets 0.6 when both are novelty-seekers) |
+| `near` | drinking, money, tidiness, sleep, social energy, texting, calls, space, affection, family, novelty, phone habits, activity, commitment pace, apologising, ambition, friends' role, planning ahead | 1 minus the distance on the 5-point scale |
+| `matrix` | intent, children, conflict style, making up, politics, relationship beliefs, roles at home, where to live, pets | a symmetric table of how well each pair of answers fits |
 | `complement` | who leads plans | best when the two answers balance out |
 | `attachment` | worry and leaning | anxiety × avoidance cross-penalty |
 
-`score = weighted average of the fits × 0.4 for each dealbreaker clash`, from 0 to 100. Only questions both people have answered count, so scores shift as new questions drop.
+`score = weighted average of the fits × 0.4 for each dealbreaker clash`, from 0 to 100. Only questions both people have answered count, so scores shift every day as new answers come in.
 
-Weights: intent and children 3; core value and conflict style 2; leading, novelty, making up, politics, drinking and relationship beliefs 1.5; the two attachment questions and money 1.25; everything else 1, and topic 0.75.
+Weights: intent and children 3; core value and conflict style 2; leading, novelty, making up, politics, drinking, relationship beliefs and roles at home 1.5; the two attachment questions, money, ambition and commitment pace 1.25; conversation starters (pets, holiday, calls, honesty, friends, good news) 0.75, and first date and restaurant 0.5; everything else 1.
+
+Roles at home and ambition are attitude and life-goal questions, and couples are most alike on exactly those (Luo & Klohnen; Alford et al.), so they are scored for closeness.
 
 Each match also returns:
 - **Why you matched**: up to four of the strongest fits, shown on their profile and in the chat intro.
