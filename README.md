@@ -2,7 +2,7 @@
 
 Anonymous dating rounds. Talk first, names later.
 
-You answer a few questions and get your **five best-fitting matches**. Everyone is anonymous: no photos, no names, just an alias like *Quiet Heron* and their answers. Matching pairs men with women.
+You answer a few questions and get your **five best-fitting matches**. Everyone is anonymous: no photos, no names, just an assigned first name like *Maya* or *Eli* (never their own, and unique in the round) and their answers. The reveal shows their real name. Matching pairs men with women.
 
 - **Your name is blacked out.** Type your name, a nickname, your handle, or a spaced-out or number-swapped version of any of them ("s a m", "S4m", "Sammm", "Lindi" for Lindiwe), and the other person sees a black bar. Phone numbers, emails, @handles and links are hidden too. Censoring happens on the server, and redacted text is never sent to the other person (not even its length).
 - **Chat like you would anywhere else.** There's an emoji picker that remembers your recent emoji, and messages of just 1 to 3 emoji show large. You can reply to any message: hover and click the arrow, or swipe the message right on a phone. You can also react with an emoji: six quick reactions or any emoji from the picker, one reaction per person per message, and tap it again to remove it. Replies keep a copy of the original as it was already censored, so a reply can never un-hide a name.
@@ -38,6 +38,7 @@ Settings (environment variables):
 
 - `server.js`: a plain Node HTTP server, with no framework. It serves the JSON API, pushes live updates over Server-Sent Events, runs the round timers and saves state to a JSON file.
 - `lib/match.js`: who can match (man and woman only) and the compatibility score. It isn't plain similarity: values and life plans should match, plan-making works best as a complement, conflict style, making up and attachment use pairing tables, and dealbreakers (serious vs casual, wanting kids someday) sink a score without hiding anyone. Each match comes with "why you matched" and "worth talking about" reasons. The research and sources are in [docs/matching-research.md](docs/matching-research.md).
+- `lib/alias.js`: the assigned first names, picked by gender, never anyone's real name, with different initials where possible.
 - `lib/censor.js`: name and contact redaction. The browser loads the same file to warn you as you type.
 - `lib/questions.js`: the ten sign-up questions and the 30 daily ones, in order.
 - `public/`: the single-page client in vanilla JS, with spring-based motion in `spring.js` (interruptible, velocity-aware, and it respects reduced-motion settings).

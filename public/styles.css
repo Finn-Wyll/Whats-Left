@@ -470,7 +470,7 @@ button.prompt .reply {
 .five-item:active { transform: scale(0.96); }
 .five-item .nm { font-size: 0.6875rem; font-weight: 600; line-height: 1.2; max-width: 100%; text-align: center; overflow-wrap: anywhere; }
 .five-item .pc { font-size: 0.6875rem; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; margin-top: -0.15rem; }
-.five-item { align-content: start; grid-template-rows: auto 2.4em auto; }
+.five-item { align-content: start; grid-template-rows: auto 1.3em auto; }
 .five-item[aria-current="true"] .nm { color: var(--accent); }
 .aura-wrap { position: relative; display: inline-grid; }
 .kept-badge {

@@ -138,3 +138,23 @@ test('ten sign-up questions, then one question a day for a month', () => {
   assert.ok(SIGNUP.every((q) => q.day === 0));
   assert.strictEqual(new Set(QUESTIONS.map((q) => q.id)).size, QUESTIONS.length);
 });
+
+const { makeAlias, NAMES } = require('../lib/alias');
+
+test('assigned names suit the gender, are unique, and never anyone\'s real name', () => {
+  const others = [];
+  for (let i = 0; i < 40; i++) {
+    const gender = i % 2 ? 'man' : 'woman';
+    const name = i === 0 ? 'Maya' : i === 1 ? 'Eli' : 'Person' + i;
+    const me = { name, otherNames: i === 2 ? ['Grace'] : [], gender };
+    const { alias } = makeAlias(me, others);
+    assert.ok(NAMES[gender].includes(alias.split(' ')[0]), alias);
+    others.push({ ...me, alias });
+  }
+  const aliases = others.map((u) => u.alias);
+  assert.strictEqual(new Set(aliases).size, aliases.length);
+  for (const real of ['Maya', 'Eli', 'Grace']) assert.ok(!aliases.includes(real), real);
+  // The first 20 women all get different initials
+  const women = others.filter((u) => u.gender === 'woman').slice(0, 20).map((u) => u.alias[0]);
+  assert.strictEqual(new Set(women).size, women.length);
+});

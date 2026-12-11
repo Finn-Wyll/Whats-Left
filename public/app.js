@@ -68,7 +68,7 @@ function partsHtml(parts) {
     .join('');
 }
 
-// "Quiet Heron" -> "QH"
+// "Maya" -> "M" (and "Maya K." -> "MK" in very big rounds)
 const monogram = (alias) => alias.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 function auraHtml(c, cls = '') {
@@ -106,9 +106,9 @@ function show(viewId) {
 // ---------- Landing: example deck ----------
 
 const SAMPLE = [
-  { alias: 'Restless Otter', hue: 18, score: 91, prompts: [['Something you have never tried before. You are…', 'Already in'], ['What makes you laugh hardest?', 'Dry, deadpan wit'], ['What are you hoping to find?', 'Something serious']] },
-  { alias: 'Quiet Heron', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most to you in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
-  { alias: 'Velvet Lynx', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Good relationships are mostly…', 'Built, by working at them'], ['Your natural rhythm.', 'Up past midnight']] },
+  { alias: 'Eli', hue: 18, score: 91, prompts: [['Something you have never tried before. You are…', 'Already in'], ['What makes you laugh hardest?', 'Dry, deadpan wit'], ['What are you hoping to find?', 'Something serious']] },
+  { alias: 'Maya', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most to you in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
+  { alias: 'Jude', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Good relationships are mostly…', 'Built, by working at them'], ['Your natural rhythm.', 'Up past midnight']] },
 ];
 
 function initDeck() {
@@ -119,7 +119,7 @@ function initDeck() {
     el.className = 'card';
     el.setAttribute('aria-label', `${p.alias}, ${p.score}% match`);
     el.innerHTML = `
-      <div class="card-top">${auraHtml(p, 'lg')}<div class="min-w-0"><div class="alias">${esc(p.alias)}</div><div class="muted small">Anonymous until the reveal</div></div><span class="score">${p.score}%</span></div>
+      <div class="card-top">${auraHtml(p, 'lg')}<div class="min-w-0"><div class="alias">${esc(p.alias)}</div><div class="muted small">Not their real name</div></div><span class="score">${p.score}%</span></div>
       <div class="card-prompts">${p.prompts.map(([q, a]) => `<div class="prompt"><span class="q">${esc(q)}</span><span class="a">${esc(a)}</span></div>`).join('')}</div>
       <div class="card-foot"><i class="ph ph-lock-simple" aria-hidden="true"></i> Name <span class="redact" aria-hidden="true"></span></div>`;
     deck.appendChild(el);
@@ -1312,7 +1312,7 @@ function openProfileOf(c) {
   el.innerHTML = `
     <div class="profile-head">${auraHtml(c, 'xl')}<div class="min-w-0">
       <h2>${c.identity ? esc(c.identity.name) : esc(c.alias)}</h2>
-      <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% compatible. Name hidden until the reveal`}</div>
+      <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% compatible. Not their real name: that comes at the reveal`}</div>
     </div></div>
     ${why.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Why you matched</div><div class="common">${why.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
     ${watch.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Worth talking about</div><div class="common">${watch.map((t) => `<span class="chip chip-quiet">${esc(t)}</span>`).join('')}</div></div>` : ''}
@@ -1388,7 +1388,7 @@ function showCelebrate() {
     <div class="celebrate">
       <div class="row">${five.length ? five.map((c) => auraHtml(c, 'xl')).join('') : '<span class="aura xl ghost"></span>'}</div>
       <h2>${five.length === 5 ? 'Your five are here.' : five.length ? `${five.length} of your five are here.` : 'You are in.'}</h2>
-      <p class="sub" style="margin: 0">${five.length ? 'Anonymous until the reveal. Say hi by replying to one of their answers.' : 'Nobody to match with yet. Your five appear as people join this round.'}</p>
+      <p class="sub" style="margin: 0">For this round you are <strong>${esc(state.me.alias)}</strong>. Nobody sees your real name until the reveal. ${five.length ? 'Say hi by replying to one of their answers.' : 'Your five appear as people join this round.'}</p>
     </div>
     <button class="btn btn-primary btn-lg btn-block" data-close>${five.length ? 'Start talking' : 'Got it'}</button>`;
   $('[data-close]', el).addEventListener('click', () => {
