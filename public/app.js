@@ -461,6 +461,8 @@ async function openApp({ celebrate = false } = {}) {
     }
   }
   lastToday = state.round.today;
+  knownKeepers = null;
+  noticeNewKeepers();
   lastOver = state.round.over;
   renderList();
   renderChat();
@@ -511,6 +513,7 @@ async function refresh() {
   }
   renderList();
   renderChatHead();
+  noticeNewKeepers();
   if (state.round.today !== lastToday) {
     if (state.round.today > lastToday && !state.round.over) toast(`Day ${state.round.today}: a new question is here`);
     lastToday = state.round.today;
@@ -520,6 +523,17 @@ async function refresh() {
     renderChat();
     maybeShowReveal();
   }
+}
+
+// Let people know when someone keeps them.
+let knownKeepers = null;
+function noticeNewKeepers() {
+  const now = new Set(state.contacts.filter((c) => c.keepsYou).map((c) => c.id));
+  if (knownKeepers) {
+    const fresh = state.contacts.filter((c) => now.has(c.id) && !knownKeepers.has(c.id));
+    if (fresh.length) toast(`${fresh[0].alias} kept you. Say hi?`);
+  }
+  knownKeepers = now;
 }
 
 function tick() {
@@ -601,6 +615,9 @@ function renderList() {
     html += `<div style="padding: 1.25rem 0.5rem"><button class="btn btn-primary btn-sm" data-action="new-round">Join the next round</button></div>`;
   } else {
     if (kept.length) html += `<h3>Kept</h3><div class="five kept-row">${kept.map(fiveHtml).join('')}</div>`;
+    // People who kept you, and who you would not otherwise see: you can message them.
+    const keptYou = state.contacts.filter((c) => c.keepsYou && !c.rank && !c.kept && !c.lastMessage);
+    if (keptYou.length) html += `<h3>Kept you</h3><div class="five kept-row">${keptYou.map(fiveHtml).join('')}</div>`;
     html += `<h3>Your five</h3><div class="five">`;
     html += five.map(fiveHtml).join('');
     for (let i = five.length; i < 5; i++) {
@@ -656,8 +673,8 @@ function todayHtml(five) {
 
 function fiveHtml(c) {
   const fresh = !c.lastMessage;
-  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% match${c.kept ? ', kept' : ''}${fresh ? ', new' : ''}">
-    <span class="aura-wrap">${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}${c.kept ? '<span class="kept-badge" aria-hidden="true"><i class="ph-fill ph-push-pin"></i></span>' : ''}</span>
+  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% match${c.kept ? ', kept' : ''}${c.keepsYou ? ', kept you' : ''}${fresh ? ', new' : ''}">
+    <span class="aura-wrap">${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}${c.kept ? '<span class="kept-badge" aria-hidden="true"><i class="ph-fill ph-push-pin"></i></span>' : c.keepsYou ? '<span class="kept-badge" aria-hidden="true"><i class="ph-fill ph-heart"></i></span>' : ''}</span>
     <span class="nm">${esc(c.alias)}</span>
     <span class="pc">${c.score}%</span>
   </button>`;
@@ -667,7 +684,7 @@ function contactHtml(c) {
   const last = c.lastMessage;
   const preview = last ? `${last.from === 'me' ? 'You: ' : ''}${partsHtml(last.parts)}` : 'No messages';
   const title = c.identity ? `<span class="real-name">${esc(c.identity.name)}</span><span class="muted small">${esc(c.alias)}</span>` : esc(c.alias);
-  const meta = c.rank ? `${c.score}%` : state.round.over ? '' : c.kept ? 'Kept' : 'Not in your five';
+  const meta = state.round.over ? (c.rank ? `${c.score}%` : '') : c.keepsYou ? 'Kept you' : c.rank ? `${c.score}%` : c.kept ? 'Kept' : 'Not in your five';
   return `<button class="contact${c.unread ? ' unread' : ''}" data-id="${c.id}" data-key="row-${c.id}" aria-current="${state.activeId === c.id}">
     ${auraHtml(c)}
     <span class="who"><span class="name">${title}</span><span class="preview">${preview}</span></span>
@@ -742,7 +759,7 @@ function renderChatHead() {
   let sub;
   if (c.identity) sub = `<span class="reveal-tag"><i class="ph ph-lock-simple-open" aria-hidden="true"></i> Revealed</span>${c.identity.handle ? ` ${esc(c.identity.handle)}` : ''}`;
   else if (state.round.over) sub = 'Stayed anonymous';
-  else sub = `${c.score}% match${c.kept ? ', kept' : c.rank ? '' : ', no longer in your five'}. See their answers`;
+  else sub = `${c.score}% match${c.keepsYou ? ', kept you' : ''}${c.kept ? ', kept' : c.rank || c.keepsYou ? '' : ', no longer in your five'}. See their answers`;
   head.innerHTML = `
     <button class="icon-btn back" data-action="close-chat" aria-label="Back to matches"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
     <button class="who-btn" data-action="profile">

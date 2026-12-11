@@ -88,6 +88,7 @@ const currentMatches = (u) => matchCache.get(u.id) || [];
 // until you swap them for someone else. You can set or change your keep once a day.
 // Stored as a list of at most one entry.
 const keptIds = (u) => new Set((u.keeps || []).map((k) => k.id));
+const keepersOf = (u) => db.users.filter((x) => x.roundId === u.roundId && keptIds(x).has(u.id)).map((x) => x.id);
 const keptToday = (u, round) => (u.keeps || []).some((k) => k.day === today(round));
 
 function thread(a, b) {
@@ -106,6 +107,8 @@ function contactsFor(me) {
   const current = over ? [] : currentMatches(me);
   const ids = new Set(current.map((m) => m.id));
   for (const k of me.keeps || []) ids.add(k.id);
+  // Whoever keeps you can see you, so you can see (and message) them too.
+  for (const id of keepersOf(me)) ids.add(id);
   for (const key of Object.keys(db.threads)) {
     const [a, b] = key.split('|');
     if (a === me.id) ids.add(b);
@@ -128,6 +131,7 @@ function contactsFor(me) {
       watch: fit.watch,
       rank: rank === -1 ? null : rank + 1,
       kept: (me.keeps || []).some((k) => k.id === o.id),
+      keepsYou: keptIds(o).has(me.id),
       keptDay: (me.keeps || []).find((k) => k.id === o.id)?.day ?? null,
       talked: talked(me.id, otherId),
       lastMessage: last ? { from: last.from === me.id ? 'me' : 'them', parts: last.parts, at: last.at } : null,
@@ -154,7 +158,7 @@ function canMessage(me, otherId) {
   const other = userById(otherId);
   if (!other || other.roundId !== me.roundId || other.id === me.id) return false;
   if (thread(me.id, otherId)) return true;
-  return !isOver(roundById(me.roundId)) && (currentMatches(me).some((m) => m.id === otherId) || keptIds(me).has(otherId));
+  return !isOver(roundById(me.roundId)) && (currentMatches(me).some((m) => m.id === otherId) || keptIds(me).has(otherId) || keptIds(other).has(me.id));
 }
 
 // ---------- Round timers ----------
@@ -374,6 +378,7 @@ async function handleApi(req, res, url) {
     if (isOver(round)) return send(res, 400, { error: 'This round has ended.' });
     const body = await readBody(req);
     me.keeps ||= [];
+    const before = keptIds(me);
     if (body.keep === false) {
       me.keeps = me.keeps.filter((k) => k.id !== body.id);
     } else {
@@ -385,6 +390,9 @@ async function handleApi(req, res, url) {
     }
     save();
     recompute(round.id);
+    // Tell the people who were kept or let go, so their lists update.
+    const after = keptIds(me);
+    for (const id of new Set([...before, ...after])) if (before.has(id) !== after.has(id)) push(id, 'refresh');
     return send(res, 200, meView(me));
   }
 
@@ -498,6 +506,11 @@ function seedDemo(round) {
 function demoAnswer(round) {
   const day = today(round);
   for (const u of roundUsers(round.id)) if (u.demo) u.answers = { ...randomAnswers(day), ...u.answers };
+  // Now and then a demo person keeps their top match, so keeps show up in demos.
+  for (const u of roundUsers(round.id)) {
+    const top = currentMatches(u)[0];
+    if (u.demo && top && !u.keeps?.length && Math.random() < 0.25) u.keeps = [{ id: top.id, day }];
+  }
   save();
 }
 function demoReply(bot, to) {
