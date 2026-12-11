@@ -156,6 +156,21 @@ function push(userId, event, data = {}) {
 
 // ---------- Views ----------
 
+// A stored message as one participant sees it. Replies carry a snapshot of the
+// (already censored) original, so nothing hidden can leak through a reply.
+function messageView(m, viewerId) {
+  const who = (uid) => (uid === viewerId ? 'me' : 'them');
+  return {
+    id: m.id,
+    from: who(m.from),
+    parts: m.parts,
+    quote: m.quote,
+    replyTo: m.replyTo ? { id: m.replyTo.id, from: who(m.replyTo.from), parts: m.replyTo.parts } : undefined,
+    reactions: Object.entries(m.reactions || {}).map(([uid, emoji]) => ({ from: who(uid), emoji })),
+    at: m.at,
+  };
+}
+
 function roundView(round) {
   return {
     startsAt: round.startsAt,
@@ -186,7 +201,13 @@ function meView(me) {
 
 // ---------- Validation ----------
 
-const str = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
+function isSingleEmoji(v) {
+  if (typeof v !== 'string' || v.length > 16) return false;
+  const segs = [...graphemes.segment(v)];
+  return segs.length === 1 && /\p{Extended_Pictographic}/u.test(v);
+}
+const str = (v, max) => (typeof v === 'string' ? Array.from(v.trim()).slice(0, max).join('') : '');
 function parseProfile(body) {
   const name = str(body.name, 40);
   const handle = str(body.handle, 40);
@@ -321,7 +342,7 @@ async function handleApi(req, res, url) {
     return;
   }
 
-  const m = p.match(/^\/api\/thread\/([\w-]+)(\/read)?$/);
+  const m = p.match(/^\/api\/thread\/([\w-]+)(\/read|\/react)?$/);
   if (m) {
     const otherId = m[1];
     if (!canMessage(me, otherId)) return send(res, 404, { error: 'Conversation not found.' });
@@ -329,11 +350,26 @@ async function handleApi(req, res, url) {
 
     if (req.method === 'GET' && !m[2]) {
       const t = db.threads[key];
-      const messages = (t?.messages || []).map((x) => ({ id: x.id, from: x.from === me.id ? 'me' : 'them', parts: x.parts, quote: x.quote, at: x.at }));
+      const messages = (t?.messages || []).map((x) => messageView(x, me.id));
       return send(res, 200, { messages });
     }
 
-    if (req.method === 'POST' && m[2]) {
+    // React to a message with one emoji (or null to remove). One reaction per person.
+    if (req.method === 'POST' && m[2] === '/react') {
+      const body = await readBody(req);
+      const msg = db.threads[key]?.messages.find((x) => x.id === body.messageId);
+      if (!msg) return send(res, 404, { error: 'That message is gone.' });
+      const emoji = body.emoji;
+      if (emoji !== null && !isSingleEmoji(emoji)) return send(res, 400, { error: 'Reactions have to be a single emoji.' });
+      msg.reactions ||= {};
+      if (emoji === null || msg.reactions[me.id] === emoji) delete msg.reactions[me.id];
+      else msg.reactions[me.id] = emoji;
+      save();
+      push(otherId, 'reaction', { with: me.id, messageId: msg.id, reactions: messageView(msg, otherId).reactions });
+      return send(res, 200, { messageId: msg.id, reactions: messageView(msg, me.id).reactions });
+    }
+
+    if (req.method === 'POST' && m[2] === '/read') {
       const t = db.threads[key];
       if (t) {
         t.readAt = { ...(t.readAt || {}), [me.id]: Date.now() };
@@ -353,15 +389,18 @@ async function handleApi(req, res, url) {
       const quote = q && other.answers[q.id] !== undefined ? { prompt: q.prompt, answer: answerLabel(q, other.answers[q.id]) } : undefined;
       const revealed = isOver(round) && talked(me.id, otherId);
       const { parts, redacted } = revealed ? { parts: [{ t: text }], redacted: false } : censor(text, [me.name, ...me.otherNames, me.handle]);
-      const msg = { id: id(), from: me.id, parts, quote, at: Date.now() };
+      // Replying to an earlier message in this conversation.
+      const original = body.replyTo && db.threads[key]?.messages.find((m) => m.id === body.replyTo);
+      const replyTo = original ? { id: original.id, from: original.from, parts: original.parts } : undefined;
+      const msg = { id: id(), from: me.id, parts, quote: replyTo ? undefined : quote, replyTo, at: Date.now() };
       db.threads[key] ||= { messages: [], readAt: {} };
       db.threads[key].messages.push(msg);
       db.threads[key].readAt[me.id] = msg.at;
       save();
-      push(other.id, 'message', { with: me.id, message: { id: msg.id, from: 'them', parts, quote, at: msg.at } });
+      push(other.id, 'message', { with: me.id, message: messageView(msg, other.id) });
       push(other.id, 'refresh');
       if (other.demo) demoReply(other, me);
-      return send(res, 200, { message: { id: msg.id, from: 'me', parts, quote, at: msg.at }, redacted });
+      return send(res, 200, { message: messageView(msg, me.id), redacted });
     }
   }
 
@@ -372,11 +411,12 @@ async function handleApi(req, res, url) {
 
 const DEMO_NAMES = ['Lerato', 'Tom', 'Aisha', 'Pieter', 'Naledi', 'Jonah', 'Zanele', 'Ruben', 'Imani', 'Kai', 'Thandi', 'Luca'];
 const DEMO_LINES = [
-  'Ha, I would have picked the same. What made you choose it?',
+  'Ha, I would have picked the same 😄 What made you choose it?',
   'Okay, that is a good answer. Tell me more.',
-  'Honestly, same. What does a perfect Sunday look like for you?',
+  'Honestly, same. What does a perfect Sunday look like for you? ☀️',
   'I like that. What are you into lately?',
-  'You are making this hard to stay mysterious.',
+  'You are making this hard to stay mysterious 👀',
+  '😂',
 ];
 const rand = (n) => Math.floor(Math.random() * n);
 function randomAnswers(maxDrop) {
@@ -403,10 +443,17 @@ function demoAnswer(round) {
 function demoReply(bot, to) {
   setTimeout(() => {
     const key = pairKey(bot.id, to.id);
-    const msg = { id: id(), from: bot.id, parts: [{ t: DEMO_LINES[rand(DEMO_LINES.length)] }], at: Date.now() };
-    db.threads[key].messages.push(msg);
+    const thread = db.threads[key].messages;
+    const theirs = [...thread].reverse().find((m) => m.from === to.id);
+    const replyTo = theirs && Math.random() < 0.5 ? { id: theirs.id, from: theirs.from, parts: theirs.parts } : undefined;
+    const msg = { id: id(), from: bot.id, parts: [{ t: DEMO_LINES[rand(DEMO_LINES.length)] }], replyTo, at: Date.now() };
+    thread.push(msg);
+    if (theirs && Math.random() < 0.5) {
+      theirs.reactions = { ...(theirs.reactions || {}), [bot.id]: '❤️' };
+      push(to.id, 'reaction', { with: bot.id, messageId: theirs.id, reactions: messageView(theirs, to.id).reactions });
+    }
     save();
-    push(to.id, 'message', { with: bot.id, message: { id: msg.id, from: 'them', parts: msg.parts, at: msg.at } });
+    push(to.id, 'message', { with: bot.id, message: messageView(msg, to.id) });
     push(to.id, 'refresh');
   }, 1200 + rand(2500));
 }

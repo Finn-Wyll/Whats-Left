@@ -13,7 +13,9 @@ const state = {
   activeId: null,
   messages: {}, // contactId -> [message]
   clockSkew: 0,
-  quoting: null, // question id being replied to
+  quoting: null, // question id: replying to one of their answers
+  replyTo: null, // message id: replying to a message
+  reactTarget: null, // message id the emoji panel will react to
 };
 
 // ---------- API ----------
@@ -483,6 +485,15 @@ function connect() {
       }
     }
   });
+  events.addEventListener('reaction', (e) => {
+    const { with: otherId, messageId, reactions } = JSON.parse(e.data);
+    const m = state.messages[otherId]?.find((x) => x.id === messageId);
+    if (!m) return;
+    const before = new Set((m.reactions || []).filter((r) => r.from === 'them').map((r) => r.emoji));
+    m.reactions = reactions;
+    const added = reactions.find((r) => r.from === 'them' && !before.has(r.emoji));
+    if (state.activeId === otherId) rerenderMessage(messageId, added?.emoji);
+  });
   events.addEventListener('refresh', () => scheduleRefresh());
 }
 
@@ -633,7 +644,7 @@ const chatX = new SpringValue(0, (v) => ($('#chat').style.transform = `translate
 const isNarrow = () => matchMedia('(max-width: 760px)').matches;
 
 function openChat(id) {
-  if (state.activeId !== id) state.quoting = null;
+  if (state.activeId !== id) state.quoting = state.replyTo = null;
   state.activeId = id;
   document.querySelectorAll('#list [data-id]').forEach((el) => el.setAttribute('aria-current', String(el.dataset.id === id)));
   renderChat();
@@ -674,7 +685,9 @@ function renderChat() {
     <div class="messages" id="messages" aria-live="polite"><div class="intro"><span class="skeleton" style="width: 60%; justify-self: center"></span></div></div>
     <form class="composer" id="composer">
       <div class="quoting" id="quoting" hidden></div>
+      <div class="emoji-panel" id="emoji-panel" role="dialog" aria-label="Emoji" hidden></div>
       <div class="composer-row">
+        <button type="button" class="icon-btn emoji-btn" data-action="emoji" aria-label="Emoji" aria-expanded="false" aria-controls="emoji-panel"><i class="ph ph-smiley" aria-hidden="true"></i></button>
         <textarea class="input" id="compose" name="message" rows="1" maxlength="1000" autocomplete="off" placeholder="Message ${esc(c.identity?.name || c.alias)}…" aria-label="Message"></textarea>
         <button class="btn btn-primary send" type="submit" aria-label="Send" disabled><i class="ph ph-paper-plane-right" aria-hidden="true"></i></button>
       </div>
@@ -751,9 +764,133 @@ async function loadMessages(id) {
   markRead(id);
 }
 
+// 1 to 3 emoji and nothing else: shown large, without a bubble.
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+function isJumbo(parts) {
+  if (parts.length !== 1 || parts[0].t === undefined) return false;
+  const text = parts[0].t.replace(/\s/g, '');
+  const graphemes = [...segmenter.segment(text)];
+  return graphemes.length > 0 && graphemes.length <= 3 && graphemes.every((g) => /\p{Extended_Pictographic}/u.test(g.segment));
+}
+
+function senderName(from) {
+  if (from === 'me') return 'You';
+  const c = state.contacts.find((x) => x.id === state.activeId);
+  return c ? c.identity?.name || c.alias : 'Them';
+}
+
 function bubbleHtml(m) {
   const quote = m.quote ? `<span class="quote">${esc(m.quote.answer)}</span>` : '';
-  return `<div class="bubble ${m.from}" title="${esc(timeFmt.format(m.at))}">${quote}${partsHtml(m.parts)}</div>`;
+  const reply = m.replyTo
+    ? `<button type="button" class="reply-ref" data-jump="${esc(m.replyTo.id)}" aria-label="Replying to ${esc(senderName(m.replyTo.from))}. Show original message"><span class="who">${esc(senderName(m.replyTo.from))}</span><span class="snip">${partsHtml(m.replyTo.parts)}</span></button>`
+    : '';
+  const jumbo = !quote && !reply && isJumbo(m.parts) ? ' jumbo' : '';
+  const reacted = m.reactions?.length ? ' has-react' : '';
+  return `<div class="msg ${m.from}${reacted}" data-msg="${esc(m.id)}">
+    <div class="bwrap">
+      <div class="bubble ${m.from}${jumbo}" title="${esc(timeFmt.format(m.at))}">${reply}${quote}${partsHtml(m.parts)}</div>
+      ${reactionsHtml(m)}
+    </div>
+    <div class="msg-actions">
+      <button type="button" class="msg-act" data-react-open="${esc(m.id)}" aria-label="React to this message" aria-haspopup="true"><i class="ph ph-smiley" aria-hidden="true"></i></button>
+      <button type="button" class="msg-act" data-reply="${esc(m.id)}" aria-label="Reply to this message"><i class="ph ph-arrow-bend-up-left" aria-hidden="true"></i></button>
+    </div>
+  </div>`;
+}
+
+// ---------- Reactions ----------
+
+const QUICK_REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👍'];
+
+function reactionsHtml(m) {
+  if (!m.reactions?.length) return '';
+  const groups = new Map();
+  for (const r of m.reactions) {
+    const g = groups.get(r.emoji) || { count: 0, mine: false };
+    g.count++;
+    g.mine ||= r.from === 'me';
+    groups.set(r.emoji, g);
+  }
+  return `<div class="reactions">${[...groups]
+    .map(([emoji, g]) => `<button type="button" class="react-pill${g.mine ? ' mine' : ''}" data-react-toggle="${esc(m.id)}" data-emoji-r="${emoji}" aria-label="${emoji}${g.mine ? ', your reaction. Remove' : `. React ${emoji} too`}">${emoji}${g.count > 1 ? `<span class="n">${g.count}</span>` : ''}</button>`)
+    .join('')}</div>`;
+}
+
+const findMessage = (id) => state.messages[state.activeId]?.find((x) => x.id === id);
+
+// Re-render one message in place; optionally pop the reaction that changed.
+function rerenderMessage(id, pop) {
+  const m = findMessage(id);
+  const el = document.querySelector(`#messages [data-msg="${CSS.escape(id)}"]`);
+  if (!m || !el) return;
+  el.outerHTML = bubbleHtml(m);
+  const pill = pop && document.querySelector(`#messages [data-msg="${CSS.escape(id)}"] .react-pill[data-emoji-r="${pop}"]`);
+  if (pill && !reduceMotion.matches) {
+    new SpringValue(0.3, (v) => (pill.style.transform = `scale(${v})`)).to(1, { damping: 0.55, response: 0.35, precision: 0.002 });
+  }
+}
+
+async function react(id, emoji) {
+  const m = findMessage(id);
+  if (!m) return;
+  closeReactBar();
+  const mine = m.reactions?.find((r) => r.from === 'me');
+  const next = mine?.emoji === emoji ? null : emoji;
+  // Optimistic: show it now, settle with the server's answer.
+  m.reactions = (m.reactions || []).filter((r) => r.from !== 'me');
+  if (next) m.reactions.push({ from: 'me', emoji: next });
+  rerenderMessage(id, next);
+  if (next) navigator.vibrate?.(6);
+  try {
+    const res = await api(`/api/thread/${state.activeId}/react`, { method: 'POST', body: { messageId: id, emoji: next } });
+    m.reactions = res.reactions;
+    rerenderMessage(id);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+
+function openReactBar(id) {
+  const open = document.querySelector('#messages .react-bar');
+  const same = open?.dataset.for === id;
+  closeReactBar();
+  if (same) return;
+  const msg = document.querySelector(`#messages [data-msg="${CSS.escape(id)}"]`);
+  const m = findMessage(id);
+  if (!msg || !m) return;
+  const mine = m.reactions?.find((r) => r.from === 'me')?.emoji;
+  const bar = document.createElement('div');
+  bar.className = 'react-bar';
+  bar.dataset.for = id;
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'React');
+  bar.innerHTML =
+    QUICK_REACTIONS.map((e) => `<button type="button" class="emoji" data-react="${e}" aria-pressed="${mine === e}" aria-label="${e}">${e}</button>`).join('') +
+    `<button type="button" class="emoji more" data-react-more aria-label="More emoji"><i class="ph ph-plus" aria-hidden="true"></i></button>`;
+  msg.querySelector('.bwrap').appendChild(bar);
+  msg.querySelector('[data-react-open]')?.setAttribute('aria-expanded', 'true');
+  // Grow out of the message it belongs to.
+  if (!reduceMotion.matches) {
+    new SpringValue(0.6, (v) => {
+      bar.style.transform = `scale(${v})`;
+      bar.style.opacity = String(Math.min(1, (v - 0.6) / 0.3));
+    }).to(1, { response: 0.32, damping: 0.8, precision: 0.002 });
+  }
+  bar.querySelector('button')?.focus({ preventScroll: true });
+}
+
+function closeReactBar() {
+  document.querySelectorAll('#messages .react-bar').forEach((b) => b.remove());
+  document.querySelectorAll('#messages [data-react-open][aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+
+function jumpTo(id) {
+  const el = document.querySelector(`#messages [data-msg="${CSS.escape(id)}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: 'center', behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+  el.classList.remove('flash');
+  void el.offsetWidth;
+  el.classList.add('flash');
 }
 
 function appendMessage(m) {
@@ -778,17 +915,81 @@ function markRead(id) {
 
 function setQuoting(qid) {
   state.quoting = qid;
+  if (qid) state.replyTo = null;
+  renderReplyBar(!!qid);
+}
+
+function setReplyTo(id) {
+  state.replyTo = id;
+  if (id) state.quoting = null;
+  document.querySelectorAll('#messages .msg.show').forEach((el) => el.classList.remove('show'));
+  renderReplyBar(!!id);
+}
+
+// The strip above the composer: what you are replying to, with a way to cancel.
+function renderReplyBar(focus) {
   const bar = $('#quoting');
   if (!bar) return;
   const c = state.contacts.find((x) => x.id === state.activeId);
-  const q = qid && qById(qid);
-  if (!q || !c) {
-    bar.hidden = true;
-    return;
+  const q = state.quoting && qById(state.quoting);
+  const m = state.replyTo && state.messages[state.activeId]?.find((x) => x.id === state.replyTo);
+  let label = '';
+  if (q && c) label = `Replying to their answer “${esc(answerLabel(q, c.answers[q.id]))}”`;
+  else if (m) label = `Replying to <strong>${esc(senderName(m.from))}</strong>: ${partsHtml(m.parts)}`;
+  bar.hidden = !label;
+  if (!label) return;
+  bar.innerHTML = `<i class="ph ph-arrow-bend-up-left" aria-hidden="true"></i><span>${label}</span><button type="button" class="icon-btn" data-action="unquote" aria-label="Cancel reply"><i class="ph ph-x" aria-hidden="true"></i></button>`;
+  if (focus) $('#compose').focus();
+}
+
+// ---------- Emoji picker ----------
+
+const EMOJI = {
+  Smileys: '😀 😄 😁 😆 😂 🤣 😊 🙂 😉 😍 🥰 😘 😋 😜 🤪 😎 🤩 🥳 😏 😌 🤔 🤨 😮 😳 🥺 😅 😬 🙃 😴 😇 🤭 🫠',
+  Love: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💕 💞 💓 💗 💖 💘 💝 😻 💋 🌹',
+  Gestures: '👋 👍 👎 👏 🙌 🙏 🤝 ✌️ 🤞 🤙 👌 🫶 💪 👀 🤷 🤦',
+  Things: '🔥 ✨ 🎉 ☕ 🍕 🍷 🍿 🎶 🎧 📚 🎮 ✈️ 🌍 🌙 ☀️ 🌧️ 🐶 🐱 ⚽ 🏃',
+};
+const RECENT_KEY = 'whatsleft.recentEmoji';
+const recentEmoji = () => JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+
+function renderEmojiPanel() {
+  const panel = $('#emoji-panel');
+  const sections = { ...(recentEmoji().length ? { Recent: recentEmoji().join(' ') } : {}), ...EMOJI };
+  panel.innerHTML = Object.entries(sections)
+    .map(([name, list]) => `<div class="emoji-section"><div class="emoji-label">${name}</div><div class="emoji-grid">${list.split(' ').map((e) => `<button type="button" class="emoji" data-emoji="${e}" aria-label="${e}">${e}</button>`).join('')}</div></div>`)
+    .join('');
+}
+
+function toggleEmoji(open) {
+  const panel = $('#emoji-panel');
+  const btn = document.querySelector('.emoji-btn');
+  if (!panel) return;
+  open ??= panel.hidden;
+  if (!open) state.reactTarget = null;
+  panel.setAttribute('aria-label', state.reactTarget ? 'React with emoji' : 'Emoji');
+  if (open) renderEmojiPanel();
+  panel.hidden = !open;
+  btn?.setAttribute('aria-expanded', String(open));
+  if (open) enter(panel, { y: 8, response: 0.3 });
+}
+
+function insertEmoji(e) {
+  const recentList = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 16);
+  if (state.reactTarget) {
+    const id = state.reactTarget;
+    toggleEmoji(false);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recentList));
+    return react(id, e);
   }
-  bar.hidden = false;
-  bar.innerHTML = `<i class="ph ph-arrow-bend-up-left" aria-hidden="true"></i><span>Replying to “${esc(answerLabel(q, c.answers[qid]))}”</span><button type="button" class="icon-btn" data-action="unquote" aria-label="Cancel reply"><i class="ph ph-x" aria-hidden="true"></i></button>`;
-  $('#compose').focus();
+  const input = $('#compose');
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? input.value.length;
+  input.setRangeText(e, start, end, 'end');
+  input.dispatchEvent(new Event('input'));
+  if (!isNarrow()) input.focus({ preventScroll: true });
+  const recent = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 16);
+  localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
 }
 
 function wireComposer(c) {
@@ -825,21 +1026,27 @@ function wireComposer(c) {
     const text = input.value.trim();
     if (!text) return;
     const quote = state.quoting;
+    const replyTo = state.replyTo;
     input.value = '';
-    setQuoting(null);
+    state.quoting = state.replyTo = null;
+    renderReplyBar();
+    toggleEmoji(false);
     update();
     try {
-      const { message } = await api(`/api/thread/${c.id}`, { method: 'POST', body: { text, quote } });
+      const { message } = await api(`/api/thread/${c.id}`, { method: 'POST', body: { text, quote, replyTo } });
       (state.messages[c.id] ||= []).push(message);
       appendMessage(message);
       scheduleRefresh();
     } catch (err) {
       input.value = text;
+      state.quoting = quote;
+      state.replyTo = replyTo;
+      renderReplyBar();
       update();
       toast(err.message);
     }
   });
-  if (state.quoting) setQuoting(state.quoting);
+  renderReplyBar();
   if (!isNarrow()) input.focus({ preventScroll: true });
 }
 
@@ -850,7 +1057,8 @@ function initChatGesture() {
   const chat = $('#chat');
   let drag = null;
   chat.addEventListener('pointerdown', (e) => {
-    if (!isNarrow() || e.pointerType === 'mouse' || e.target.closest('textarea, button, input')) return;
+    if (!isNarrow() || e.pointerType === 'mouse' || e.target.closest('textarea, button, input, .emoji-panel')) return;
+    if (e.target.closest('.msg') && e.clientX - chat.getBoundingClientRect().left > 24) return;
     drag = { x0: e.clientX, y0: e.clientY, start: chatX.value, history: [], active: false, id: e.pointerId };
   });
   chat.addEventListener('pointermove', (e) => {
@@ -862,7 +1070,9 @@ function initChatGesture() {
       if (Math.abs(dx) < 10) return;
       drag.active = true;
       drag.x0 = e.clientX;
-      chat.setPointerCapture(e.pointerId);
+      try {
+        chat.setPointerCapture(e.pointerId);
+      } catch {}
       chatX.stop();
     }
     const raw = drag.start + (e.clientX - drag.x0);
@@ -879,6 +1089,53 @@ function initChatGesture() {
     if (chatX.value + project(v) > chat.offsetWidth / 2) closeChat(v);
     else chatX.to(0, { response: 0.38, damping: 0.85, velocity: v });
     drag = null;
+  };
+  chat.addEventListener('pointerup', end);
+  chat.addEventListener('pointercancel', end);
+}
+
+// Swipe a message to the right to reply (touch). Tracks the finger, resists
+// past the trigger point, gives a tick when armed, and springs home.
+// Tap alternative: tap the message to show its reply button.
+function initSwipeToReply() {
+  const chat = $('#chat');
+  const TRIGGER = 56;
+  let d = null;
+  chat.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse') return;
+    const msg = e.target.closest('.msg');
+    if (!msg || e.target.closest('button') || chat.getBoundingClientRect().left + 24 > e.clientX) return;
+    d = { msg, bubble: msg.querySelector('.bubble'), x0: e.clientX, y0: e.clientY, active: false, armed: false, x: 0, id: e.pointerId };
+  });
+  chat.addEventListener('pointermove', (e) => {
+    if (!d || e.pointerId !== d.id) return;
+    const dx = e.clientX - d.x0;
+    const dy = e.clientY - d.y0;
+    if (!d.active) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return (d = null);
+      if (dx < 10) return;
+      d.active = true;
+      try {
+        chat.setPointerCapture(e.pointerId);
+      } catch {}
+    }
+    const raw = Math.max(0, dx - 10);
+    d.x = raw <= TRIGGER ? raw : TRIGGER + rubberband(raw - TRIGGER, 160);
+    d.msg.style.transform = `translateX(${d.x}px)`;
+    const armed = raw >= TRIGGER;
+    if (armed !== d.armed) {
+      d.armed = armed;
+      d.msg.classList.toggle('armed', armed);
+      if (armed) navigator.vibrate?.(8);
+    }
+  });
+  const end = () => {
+    if (!d?.active) return (d = null);
+    const { msg, armed, x } = d;
+    d = null;
+    msg.classList.remove('armed');
+    new SpringValue(x, (v) => (msg.style.transform = v < 0.5 ? '' : `translateX(${v}px)`)).to(0, { response: 0.35, damping: 0.8, precision: 0.3 });
+    if (armed) setReplyTo(msg.dataset.msg);
   };
   chat.addEventListener('pointerup', end);
   chat.addEventListener('pointercancel', end);
@@ -1065,6 +1322,30 @@ document.addEventListener('click', (e) => {
   if (item) return openChat(item.dataset.id);
   const quote = e.target.closest('#messages [data-quote]');
   if (quote) return setQuoting(quote.dataset.quote);
+  const reply = e.target.closest('[data-reply]');
+  if (reply) return setReplyTo(reply.dataset.reply);
+  const reactOpen = e.target.closest('[data-react-open]');
+  if (reactOpen) return openReactBar(reactOpen.dataset.reactOpen);
+  const quick = e.target.closest('.react-bar [data-react]');
+  if (quick) return react(quick.closest('.react-bar').dataset.for, quick.dataset.react);
+  if (e.target.closest('[data-react-more]')) {
+    state.reactTarget = e.target.closest('.react-bar').dataset.for;
+    closeReactBar();
+    return toggleEmoji(true);
+  }
+  const pill = e.target.closest('[data-react-toggle]');
+  if (pill) return react(pill.dataset.reactToggle, pill.dataset.emojiR);
+  if (!e.target.closest('.react-bar')) closeReactBar();
+  const jump = e.target.closest('[data-jump]');
+  if (jump) return jumpTo(jump.dataset.jump);
+  const emoji = e.target.closest('[data-emoji]');
+  if (emoji) return insertEmoji(emoji.dataset.emoji);
+  // Tap a message (touch) to show its reply button.
+  const tapped = e.target.closest('#messages .msg');
+  document.querySelectorAll('#messages .msg.show').forEach((el) => el !== tapped && el.classList.remove('show'));
+  if (tapped && matchMedia('(hover: none)').matches) tapped.classList.toggle('show');
+  // Close the emoji panel when clicking anywhere else.
+  if (!e.target.closest('#emoji-panel, .emoji-btn') && !$('#emoji-panel')?.hidden) toggleEmoji(false);
   const action = e.target.closest('[data-action]')?.dataset.action;
   switch (action) {
     case 'start':
@@ -1084,7 +1365,10 @@ document.addEventListener('click', (e) => {
       return c && openProfileOf(c);
     }
     case 'unquote':
-      return setQuoting(null);
+      state.quoting = state.replyTo = null;
+      return renderReplyBar(true);
+    case 'emoji':
+      return toggleEmoji();
     case 'new-round':
       localStorage.removeItem(TOKEN_KEY);
       state.token = null;
@@ -1099,6 +1383,15 @@ $('#scrim').addEventListener('click', closeSheet);
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#sheet').hidden) return closeSheet();
+  if (e.key === 'Escape' && document.querySelector('#messages .react-bar')) {
+    const id = document.querySelector('#messages .react-bar').dataset.for;
+    closeReactBar();
+    return document.querySelector(`#messages [data-msg="${CSS.escape(id)}"] [data-react-open]`)?.focus();
+  }
+  if (e.key === 'Escape' && $('#emoji-panel') && !$('#emoji-panel').hidden) {
+    toggleEmoji(false);
+    return document.querySelector('.emoji-btn')?.focus();
+  }
   if (e.target.matches('input, textarea')) return;
   if (e.key === 'Escape' && state.activeId && isNarrow()) return closeChat();
   if (!$('#onboarding').hidden || !$('#sheet').hidden) currentStep?.keyHandler?.(e);
@@ -1113,6 +1406,7 @@ window.addEventListener('pageshow', () => {
 (async function boot() {
   initLanding();
   initChatGesture();
+  initSwipeToReply();
   try {
     const data = await api('/api/questions');
     state.questions = data.questions;
