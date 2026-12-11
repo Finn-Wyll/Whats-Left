@@ -610,7 +610,7 @@ function fiveHtml(c) {
   const fresh = !c.lastMessage;
   return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% alike${fresh ? ', new' : ''}">
     ${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}
-    <span class="nm">${esc(c.alias.split(' ')[1] || c.alias)}</span>
+    <span class="nm">${esc(c.alias)}</span>
     <span class="pc">${c.score}%</span>
   </button>`;
 }

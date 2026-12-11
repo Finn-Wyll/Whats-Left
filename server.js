@@ -286,7 +286,7 @@ async function handleApi(req, res, url) {
     if (needed.some((q) => answers[q.id] === undefined)) {
       return send(res, 409, { error: 'New questions just opened. Answer them to join.', code: 'more_questions' });
     }
-    const user = { id: id(), token: crypto.randomBytes(24).toString('base64url'), roundId: round.id, createdAt: Date.now(), answers, ...profile, ...makeAlias(db.users) };
+    const user = { id: id(), token: crypto.randomBytes(24).toString('base64url'), roundId: round.id, createdAt: Date.now(), answers, ...profile, ...makeAlias(roundUsers(round.id)) };
     db.users.push(user);
     save();
     recompute(round.id);
@@ -390,7 +390,7 @@ function seedDemo(round) {
     db.users.push({
       id: id(), token: crypto.randomBytes(24).toString('base64url'), roundId: round.id, createdAt: Date.now(), demo: true,
       name, handle: '@' + name.toLowerCase() + '.demo', otherNames: [], gender: GENDERS[i % 2],
-      answers: randomAnswers(0), ...makeAlias(db.users),
+      answers: randomAnswers(0), ...makeAlias(roundUsers(round.id)),
     });
   }
   recompute(round.id);
