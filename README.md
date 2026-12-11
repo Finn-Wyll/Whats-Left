@@ -34,6 +34,20 @@ Settings (environment variables):
 | `DEMO_USERS` | `0` | Seed this many demo people into each new round. Demo people answer randomly and send canned replies. Local testing only. |
 | `DATA_FILE` | `data/db.json` | Where state is saved |
 
+## Deploy for free on Render
+
+The repo includes a `render.yaml` blueprint.
+
+1. Sign in at [render.com](https://render.com) with GitHub, and give Render access to this repository.
+2. Choose **New > Blueprint**, pick this repository and the branch to deploy, then **Apply**.
+3. When the build finishes, Render gives you a public `onrender.com` link.
+
+The blueprint sets `DEMO_USERS=12` and `ROUND_MINUTES=1440`, so a visitor has people to talk to and a new question every 48 minutes. Change or remove them under the service's **Environment** tab.
+
+What to expect on the free plan:
+- After about 15 minutes without visitors the service sleeps, and the next visit takes up to a minute to load.
+- Its disk is reset on every restart or deploy, so accounts and chats start over. Anyone signed in is sent back to the start page.
+
 ## How it's built
 
 - `server.js`: a plain Node HTTP server, with no framework. It serves the JSON API, pushes live updates over Server-Sent Events, runs the round timers and saves state to a JSON file.

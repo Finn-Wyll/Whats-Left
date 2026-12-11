@@ -1,0 +1,19 @@
+# Render Blueprint: one free web service.
+# In Render: New > Blueprint, pick this repository and branch, then Apply.
+services:
+  - type: web
+    name: whats-left
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Feedback settings: 12 demo people to talk to, and a 24-hour round,
+      # so each of the 30 "days" lasts 48 minutes. Remove both for real rounds.
+      - key: DEMO_USERS
+        value: "12"
+      - key: ROUND_MINUTES
+        value: "1440"
