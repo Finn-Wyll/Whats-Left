@@ -109,7 +109,6 @@ function contactsFor(me) {
     return {
       id: o.id,
       alias: o.alias,
-      icon: o.icon,
       hue: o.hue,
       score: similarity(me, o),
       rank: rank === -1 ? null : rank + 1,
@@ -174,7 +173,6 @@ function meView(me) {
     me: {
       id: me.id,
       alias: me.alias,
-      icon: me.icon,
       hue: me.hue,
       name: me.name,
       censorNames: [me.name, ...me.otherNames, me.handle].filter(Boolean),

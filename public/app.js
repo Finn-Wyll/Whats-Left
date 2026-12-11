@@ -66,8 +66,11 @@ function partsHtml(parts) {
     .join('');
 }
 
+// "Quiet Heron" -> "QH"
+const monogram = (alias) => alias.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+
 function auraHtml(c, cls = '') {
-  return `<span class="aura ${cls}" style="--h:${c.hue}" aria-hidden="true"><i class="ph ph-${esc(c.icon)}"></i></span>`;
+  return `<span class="aura ${cls}" style="--h:${c.hue}" aria-hidden="true">${esc(monogram(c.alias))}</span>`;
 }
 
 function countdown(ms) {
@@ -101,9 +104,9 @@ function show(viewId) {
 // ---------- Landing: example deck ----------
 
 const SAMPLE = [
-  { alias: 'Restless Otter', icon: 'fish', hue: 18, score: 91, prompts: [['The best first date is…', 'Doing something: a gig, a class, a game'], ['A small thing that makes a day good.', 'A long talk'], ['What are you hoping to find?', 'Something serious']] },
-  { alias: 'Quiet Heron', icon: 'bird', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
-  { alias: 'Velvet Lynx', icon: 'cat', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Your natural rhythm.', 'Up past midnight'], ['The best first date is…', 'Dinner somewhere new']] },
+  { alias: 'Restless Otter', hue: 18, score: 91, prompts: [['The best first date is…', 'Doing something: a gig, a class, a game'], ['A small thing that makes a day good.', 'A long talk'], ['What are you hoping to find?', 'Something serious']] },
+  { alias: 'Quiet Heron', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
+  { alias: 'Velvet Lynx', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Your natural rhythm.', 'Up past midnight'], ['The best first date is…', 'Dinner somewhere new']] },
 ];
 
 function initDeck() {
