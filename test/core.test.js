@@ -62,6 +62,14 @@ test('every question has a valid scoring rule', () => {
   }
 });
 
+test('a kids clash sinks the score too', () => {
+  const me = person('me', 'woman', base({ kids: 0 }));
+  const same = score(me, person('a', 'man', base({ kids: 0 })));
+  const clash = compatibility(me, person('b', 'man', base({ kids: 2 })));
+  assert.ok(clash.score < same / 2);
+  assert.ok(clash.watch.includes(BY_ID.get('kids').watch));
+});
+
 test('a clash on a dealbreaker sinks the score, but does not hide the person', () => {
   const me = person('me', 'woman', base({ intent: 0 }));
   const same = score(me, person('a', 'man', base({ intent: 0 })));
@@ -70,8 +78,8 @@ test('a clash on a dealbreaker sinks the score, but does not hide the person', (
   assert.ok(clash.watch.includes(BY_ID.get('intent').watch));
 });
 
-test('faith, age and children are not asked', () => {
-  for (const id of ['kids', 'faith', 'age']) assert.ok(!BY_ID.has(id), id);
+test('faith and age are not asked', () => {
+  for (const id of ['faith', 'age']) assert.ok(!BY_ID.has(id), id);
 });
 
 test('two leaders fit worse than a leader and a follower', () => {
