@@ -560,6 +560,7 @@ button.prompt .reply {
 .profile-head h2 { font-size: 1.6rem; }
 .common { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 .chip { background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 0.35rem 0.75rem; font-size: 0.8125rem; font-weight: 650; }
+.chip-quiet { background: var(--surface-2); color: var(--text); font-weight: 560; }
 .prompts { display: grid; gap: 0.6rem; }
 .sheet .prompt { background: var(--surface); }
 

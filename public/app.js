@@ -106,9 +106,9 @@ function show(viewId) {
 // ---------- Landing: example deck ----------
 
 const SAMPLE = [
-  { alias: 'Restless Otter', hue: 18, score: 91, prompts: [['The best first date is…', 'Doing something: a gig, a class, a game'], ['A small thing that makes a day good.', 'A long talk'], ['What are you hoping to find?', 'Something serious']] },
-  { alias: 'Quiet Heron', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
-  { alias: 'Velvet Lynx', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Your natural rhythm.', 'Up past midnight'], ['The best first date is…', 'Dinner somewhere new']] },
+  { alias: 'Restless Otter', hue: 18, score: 91, prompts: [['Something you have never tried before. You are…', 'Already in'], ['What makes you laugh hardest?', 'Dry, deadpan wit'], ['What are you hoping to find?', 'Something serious']] },
+  { alias: 'Quiet Heron', hue: 330, score: 86, prompts: [['A free Saturday, nothing planned.', 'A long lunch with a few people'], ['Which matters most to you in a partner?', 'Curiosity'], ['Texting between dates.', 'All day long']] },
+  { alias: 'Velvet Lynx', hue: 275, score: 79, prompts: [['After an argument, what helps most?', 'A joke to break the tension'], ['Good relationships are mostly…', 'Built, by working at them'], ['Your natural rhythm.', 'Up past midnight']] },
 ];
 
 function initDeck() {
@@ -117,7 +117,7 @@ function initDeck() {
   const cards = SAMPLE.map((p) => {
     const el = document.createElement('article');
     el.className = 'card';
-    el.setAttribute('aria-label', `${p.alias}, ${p.score}% alike`);
+    el.setAttribute('aria-label', `${p.alias}, ${p.score}% match`);
     el.innerHTML = `
       <div class="card-top">${auraHtml(p, 'lg')}<div class="min-w-0"><div class="alias">${esc(p.alias)}</div><div class="muted small">Anonymous until the reveal</div></div><span class="score">${p.score}%</span></div>
       <div class="card-prompts">${p.prompts.map(([q, a]) => `<div class="prompt"><span class="q">${esc(q)}</span><span class="a">${esc(a)}</span></div>`).join('')}</div>
@@ -619,7 +619,7 @@ function renderList() {
 
 function fiveHtml(c) {
   const fresh = !c.lastMessage;
-  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% alike${fresh ? ', new' : ''}">
+  return `<button class="five-item" data-id="${c.id}" data-key="five-${c.id}" aria-current="${state.activeId === c.id}" aria-label="${esc(c.alias)}, ${c.score}% match${fresh ? ', new' : ''}">
     ${auraHtml(c, 'lg' + (fresh ? ' fresh' : ''))}
     <span class="nm">${esc(c.alias)}</span>
     <span class="pc">${c.score}%</span>
@@ -705,7 +705,7 @@ function renderChatHead() {
   let sub;
   if (c.identity) sub = `<span class="reveal-tag"><i class="ph ph-lock-simple-open" aria-hidden="true"></i> Revealed</span>${c.identity.handle ? ` ${esc(c.identity.handle)}` : ''}`;
   else if (state.round.over) sub = 'Stayed anonymous';
-  else sub = `${c.score}% alike${c.rank ? '' : ', no longer in your five'}. See their answers`;
+  else sub = `${c.score}% match${c.rank ? '' : ', no longer in your five'}. See their answers`;
   head.innerHTML = `
     <button class="icon-btn back" data-action="close-chat" aria-label="Back to matches"><i class="ph ph-arrow-left" aria-hidden="true"></i></button>
     <button class="who-btn" data-action="profile">
@@ -719,8 +719,8 @@ function introHtml(c) {
   return `<div class="intro">
     <div class="intro-head">
       ${auraHtml(c, 'xl')}
-      <h2>${c.identity ? esc(c.identity.name) : `You are ${c.score}% alike`}</h2>
-      <p>${state.round.over ? 'This conversation never got going.' : 'Reply to one of their answers to start.'}</p>
+      <h2>${c.identity ? esc(c.identity.name) : `${c.score}% compatible`}</h2>
+      <p>${state.round.over ? 'This conversation never got going.' : `${c.why?.length ? `${esc(c.why[0])}. ` : ''}Reply to one of their answers to start.`}</p>
     </div>
     ${state.round.over ? '' : prompts.map((p) => promptButton(p)).join('')}
   </div>`;
@@ -1181,15 +1181,17 @@ function closeSheet() {
 
 function openProfileOf(c) {
   const prompts = profilePrompts(c);
-  const common = prompts.filter((p) => p.same);
+  const why = c.why || [];
+  const watch = c.watch || [];
   const el = document.createElement('div');
   el.className = 'step';
   el.innerHTML = `
     <div class="profile-head">${auraHtml(c, 'xl')}<div class="min-w-0">
       <h2>${c.identity ? esc(c.identity.name) : esc(c.alias)}</h2>
-      <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% alike. Name hidden until the reveal`}</div>
+      <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% compatible. Name hidden until the reveal`}</div>
     </div></div>
-    ${common.length ? `<div><div class="label" style="margin-bottom: 0.6rem">What you have in common</div><div class="common">${common.map((p) => `<span class="chip">${esc(p.label)}</span>`).join('')}</div></div>` : ''}
+    ${why.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Why you matched</div><div class="common">${why.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
+    ${watch.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Worth talking about</div><div class="common">${watch.map((t) => `<span class="chip chip-quiet">${esc(t)}</span>`).join('')}</div></div>` : ''}
     <div class="prompts">${prompts.map((p) => (state.round.over ? `<div class="prompt"><span class="q">${esc(p.q.prompt)}</span><span class="a">${esc(p.label)}</span></div>` : promptButton(p))).join('')}</div>
     <button class="btn btn-ghost btn-md btn-block" data-close>Close</button>`;
   $('[data-close]', el).addEventListener('click', closeSheet);

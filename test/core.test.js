@@ -1,8 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { censor } = require('../lib/censor');
-const { compatible, similarity, topMatches } = require('../lib/match');
-const { QUESTIONS } = require('../lib/questions');
+const { compatible, compatibility, score, topMatches } = require('../lib/match');
+const { QUESTIONS, BY_ID, publicQuestion } = require('../lib/questions');
 
 const hidden = (text, names) => censor(text, names).parts.filter((p) => p.r).length;
 
@@ -36,7 +36,14 @@ test('hides emails, phone numbers and handles', () => {
 });
 
 const person = (id, gender, answers) => ({ id, gender, answers });
-const all = (v) => Object.fromEntries(QUESTIONS.filter((q) => q.drop === 0).map((q) => [q.id, v]));
+// A sensible baseline: wants something serious, open to kids, calm in a fight,
+// middling on every scale. Tests change one thing at a time from here.
+function base(over = {}) {
+  const a = {};
+  for (const q of QUESTIONS) a[q.id] = q.type === 'scale' ? 2 : 0;
+  a.kids = 1;
+  return { ...a, ...over };
+}
 
 test('only men and women are matched with each other', () => {
   assert.ok(compatible(person('a', 'man', {}), person('b', 'woman', {})));
@@ -44,18 +51,71 @@ test('only men and women are matched with each other', () => {
   assert.ok(!compatible(person('a', 'woman', {}), person('b', 'woman', {})));
 });
 
-test('identical answers score 100, and top five is capped and ranked', () => {
-  const me = person('me', 'woman', all(0));
-  assert.strictEqual(similarity(me, person('x', 'man', all(0))), 100);
-  const pool = [me, ...Array.from({ length: 8 }, (_, i) => person('m' + i, 'man', all(i % 4)))];
-  const top = topMatches(me, pool);
-  assert.strictEqual(top.length, 5);
-  assert.strictEqual(top[0].score, 100);
-  assert.ok(top.every((m, i) => i === 0 || top[i - 1].score >= m.score));
+test('every question has a valid scoring rule', () => {
+  for (const q of QUESTIONS) {
+    assert.ok(['same', 'near', 'matrix', 'complement', 'attachment'].includes(q.match), q.id);
+    assert.ok(q.weight > 0, q.id);
+    if (q.match === 'matrix') {
+      assert.strictEqual(q.matrix.length, q.options.length, q.id);
+      q.matrix.forEach((row, i) => row.forEach((v, j) => assert.strictEqual(v, q.matrix[j][i], `${q.id} symmetric`)));
+    }
+    assert.ok(!('matrix' in publicQuestion(q)) && !('why' in publicQuestion(q)));
+  }
 });
 
-test('similarity ignores questions only one person answered', () => {
-  const a = person('a', 'man', { ...all(0), firstdate: 0 });
-  const b = person('b', 'woman', all(0));
-  assert.strictEqual(similarity(a, b), 100);
+test('a clash on a dealbreaker sinks the score, but does not hide the person', () => {
+  const me = person('me', 'woman', base({ kids: 0 }));
+  const same = score(me, person('a', 'man', base({ kids: 0 })));
+  const clash = compatibility(me, person('b', 'man', base({ kids: 2 })));
+  assert.ok(clash.score > 0 && clash.score < same / 2, `${clash.score} vs ${same}`);
+  assert.ok(clash.watch.includes(BY_ID.get('kids').watch));
+});
+
+test('two leaders fit worse than a leader and a follower', () => {
+  const leader = person('me', 'woman', base({ lead: 4 }));
+  const follower = score(leader, person('a', 'man', base({ lead: 0 })));
+  const another = compatibility(leader, person('b', 'man', base({ lead: 4 })));
+  assert.ok(follower > another.score);
+  assert.ok(another.watch.includes(BY_ID.get('lead').watch));
+  assert.ok(compatibility(leader, person('a', 'man', base({ lead: 0 }))).why.includes(BY_ID.get('lead').why));
+});
+
+test('heated and conflict-avoiding styles are the worst pairing', () => {
+  const heated = person('me', 'man', base({ fight: 1 }));
+  const avoider = score(heated, person('a', 'woman', base({ fight: 2 })));
+  const calm = score(heated, person('b', 'woman', base({ fight: 0 })));
+  const alsoHeated = score(heated, person('c', 'woman', base({ fight: 1 })));
+  assert.ok(avoider < calm && calm < alsoHeated);
+});
+
+test('anxious with avoidant scores below either with a secure partner', () => {
+  const anxious = person('me', 'woman', base({ worry: 4, lean: 0 }));
+  const avoidant = compatibility(anxious, person('a', 'man', base({ worry: 0, lean: 4 })));
+  const secure = score(anxious, person('b', 'man', base({ worry: 0, lean: 0 })));
+  assert.ok(avoidant.score < secure);
+  assert.ok(avoidant.watch.some((w) => /reassurance/.test(w)));
+});
+
+test('curious people are not punished for different interests', () => {
+  const me = person('me', 'woman', base({ newthings: 4, topic: 0 }));
+  const curious = score(me, person('a', 'man', base({ newthings: 4, topic: 1 })));
+  const me2 = person('me2', 'woman', base({ newthings: 0, topic: 0 }));
+  const settled = score(me2, person('b', 'man', base({ newthings: 0, topic: 1 })));
+  assert.ok(curious > settled);
+});
+
+test('top five is capped, ranked, and explains itself', () => {
+  const me = person('me', 'woman', base());
+  const pool = [me, ...Array.from({ length: 8 }, (_, i) => person('m' + i, 'man', base({ intent: i % 4, energy: i % 5 })))];
+  const top = topMatches(me, pool);
+  assert.strictEqual(top.length, 5);
+  assert.ok(top.every((m, i) => i === 0 || top[i - 1].score >= m.score));
+  const best = compatibility(me, pool.find((p) => p.id === top[0].id));
+  assert.ok(best.why.length > 0 && best.why.length <= 4);
+});
+
+test('scoring ignores questions only one person answered', () => {
+  const a = person('a', 'man', { intent: 0, value: 1 });
+  const b = person('b', 'woman', { intent: 0, value: 1, politics: 2 });
+  assert.strictEqual(score(a, b), 100);
 });

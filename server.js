@@ -5,8 +5,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { QUESTIONS, DROP_COUNT, BY_ID, isValidAnswer, answerLabel } = require('./lib/questions');
-const { topMatches, similarity } = require('./lib/match');
+const { QUESTIONS, DROP_COUNT, BY_ID, isValidAnswer, answerLabel, publicQuestion } = require('./lib/questions');
+const { topMatches, compatibility } = require('./lib/match');
 const { censor } = require('./lib/censor');
 const { makeAlias } = require('./lib/alias');
 
@@ -106,11 +106,14 @@ function contactsFor(me) {
     const last = t && t.messages[t.messages.length - 1];
     const rank = current.findIndex((m) => m.id === otherId);
     const revealed = over && talked(me.id, otherId);
+    const fit = compatibility(me, o);
     return {
       id: o.id,
       alias: o.alias,
       hue: o.hue,
-      score: similarity(me, o),
+      score: fit.score,
+      why: fit.why,
+      watch: fit.watch,
       rank: rank === -1 ? null : rank + 1,
       talked: talked(me.id, otherId),
       lastMessage: last ? { from: last.from === me.id ? 'me' : 'them', parts: last.parts, at: last.at } : null,
@@ -293,7 +296,7 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'GET' && p === '/api/questions') {
     const round = openRound();
-    return send(res, 200, { questions: QUESTIONS, round: roundView(round) });
+    return send(res, 200, { questions: QUESTIONS.map(publicQuestion), round: roundView(round) });
   }
 
   if (req.method === 'POST' && p === '/api/join') {
