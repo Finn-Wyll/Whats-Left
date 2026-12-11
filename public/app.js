@@ -600,7 +600,7 @@ function renderList() {
     if (rest.length) html += `<h3>Stayed anonymous</h3>` + rest.map(contactHtml).join('');
     html += `<div style="padding: 1.25rem 0.5rem"><button class="btn btn-primary btn-sm" data-action="new-round">Join the next round</button></div>`;
   } else {
-    if (kept.length) html += `<h3>Kept <span class="muted small">${kept.length}</span></h3><div class="five kept-row">${kept.map(fiveHtml).join('')}</div>`;
+    if (kept.length) html += `<h3>Kept</h3><div class="five kept-row">${kept.map(fiveHtml).join('')}</div>`;
     html += `<h3>Your five</h3><div class="five">`;
     html += five.map(fiveHtml).join('');
     for (let i = five.length; i < 5; i++) {
@@ -752,12 +752,12 @@ function renderChatHead() {
     ${keepButtonHtml(c, 'sm')}`;
 }
 
-// ---------- Keeps: one person a day stays with you until the reveal ----------
+// ---------- Keep: one person at a time stays with you, whatever the scores do ----------
 
 function keepButtonHtml(c, size) {
   if (state.round.over || (!c.kept && !c.rank)) return '';
   const label = c.kept ? 'Kept' : 'Keep';
-  const hint = c.kept ? `${c.alias} stays with you until the reveal` : state.me.canKeep ? `Keep ${c.alias}: they stay with you even if your five changes. One keep a day.` : 'You have used today’s keep';
+  const hint = c.kept ? `${c.alias} stays with you even if your five changes` : state.me.canKeep ? `Keep ${c.alias}: they stay with you even if your five changes. You can keep one person at a time.` : 'You have already chosen your keep today';
   return `<button class="btn keep-btn btn-${size}${c.kept ? ' is-kept' : ''}${!c.kept && !state.me.canKeep ? ' is-spent' : ''}" data-action="keep" data-keep="${c.id}" aria-pressed="${c.kept}" title="${esc(hint)}">
     <i class="${c.kept ? 'ph-fill' : 'ph'} ph-push-pin" aria-hidden="true"></i> ${label}
   </button>`;
@@ -769,10 +769,30 @@ async function toggleKeep(id) {
   if (c.kept) return confirmRelease(c);
   if (!state.me.canKeep) {
     const next = dayStartAt(state.round.today + 1) - now();
-    return toast(state.round.today < state.round.days ? `One keep a day. Your next one is in ${countdown(next)}.` : 'You have used your last keep.');
+    return toast(state.round.today < state.round.days ? `You have chosen your keep today. You can change it in ${countdown(next)}.` : 'You have chosen your keep for this round.');
   }
+  const current = state.contacts.find((x) => x.kept);
+  if (current) return confirmSwap(current, c);
   await setKeep(c, true);
-  toast(`Kept ${c.alias}. They stay with you until the reveal.`);
+  toast(`Kept ${c.alias}. They stay with you even if your five changes.`);
+}
+
+// You can only keep one person: keeping someone new lets the current one go.
+function confirmSwap(current, next) {
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <h2>Keep ${esc(next.alias)} instead?</h2>
+    <p class="sub" style="margin: 0">You can keep one person at a time. ${esc(current.alias)} goes back into the pool${current.lastMessage ? ', and your conversation stays in Messages' : ''}. You can change your keep once a day.</p>
+    <button class="btn btn-primary btn-md btn-block" data-swap>Keep ${esc(next.alias)}</button>
+    <button class="btn btn-ghost btn-md btn-block" data-close>Stay with ${esc(current.alias)}</button>`;
+  $('[data-close]', el).addEventListener('click', closeSheet);
+  $('[data-swap]', el).addEventListener('click', async () => {
+    closeSheet();
+    await setKeep(next, true);
+    toast(`Kept ${next.alias}.`);
+  });
+  openSheet(el, 'Change your keep');
 }
 
 async function setKeep(c, keep) {
@@ -790,7 +810,7 @@ function confirmRelease(c) {
   el.className = 'step';
   el.innerHTML = `
     <h2>Let ${esc(c.alias)} go?</h2>
-    <p class="sub" style="margin: 0">${c.lastMessage ? 'Your conversation stays in Messages.' : 'They go back into the pool, and only come back if they make your five again.'} ${c.keptDay === state.round.today ? 'You can keep someone else today instead.' : state.me.canKeep ? '' : 'This does not give you another keep today.'}</p>
+    <p class="sub" style="margin: 0">${c.lastMessage ? 'Your conversation stays in Messages.' : 'They go back into the pool, and only come back if they make your five again.'} ${c.keptDay === state.round.today ? 'You can keep someone else today instead.' : 'You can keep someone else whenever you like.'}</p>
     <button class="btn btn-primary btn-md btn-block" data-release>Let go</button>
     <button class="btn btn-ghost btn-md btn-block" data-close>Keep them</button>`;
   $('[data-close]', el).addEventListener('click', closeSheet);

@@ -84,7 +84,9 @@ function recompute(roundId) {
   }
 }
 const currentMatches = (u) => matchCache.get(u.id) || [];
-// One keep per day: a kept person stays with you until the reveal, whatever the scores do.
+// One keep at a time: the kept person stays with you whatever the scores do,
+// until you swap them for someone else. You can set or change your keep once a day.
+// Stored as a list of at most one entry.
 const keptIds = (u) => new Set((u.keeps || []).map((k) => k.id));
 const keptToday = (u, round) => (u.keeps || []).some((k) => k.day === today(round));
 
@@ -366,7 +368,7 @@ async function handleApi(req, res, url) {
     return send(res, 200, meView(me));
   }
 
-  // Keep someone from your five (one a day), or let a kept person go.
+  // Keep someone from your five (one at a time, changed at most once a day), or let them go.
   if (req.method === 'POST' && p === '/api/keep') {
     const round = roundById(me.roundId);
     if (isOver(round)) return send(res, 400, { error: 'This round has ended.' });
@@ -377,8 +379,9 @@ async function handleApi(req, res, url) {
     } else {
       if (keptIds(me).has(body.id)) return send(res, 200, meView(me));
       if (!currentMatches(me).some((m) => m.id === body.id)) return send(res, 400, { error: 'You can only keep someone in your five.' });
-      if (keptToday(me, round)) return send(res, 409, { error: 'You have already kept someone today.' });
-      me.keeps.push({ id: body.id, day: today(round) });
+      if (keptToday(me, round)) return send(res, 409, { error: 'You have already chosen your keep today.' });
+      // Keeping someone new replaces whoever you kept before.
+      me.keeps = [{ id: body.id, day: today(round) }];
     }
     save();
     recompute(round.id);
@@ -516,6 +519,9 @@ function demoReply(bot, to) {
 }
 
 // ---------- Boot ----------
+
+// Older data allowed several keeps; keep only the most recent one.
+for (const u of db.users) if (u.keeps?.length > 1) u.keeps = u.keeps.slice(-1);
 
 for (const r of db.rounds) {
   schedule(r);
