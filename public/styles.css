@@ -20,9 +20,9 @@
   --accent-ink: #fafafa;
   --accent-soft: rgb(20 20 22 / 0.055);
   /* One restrained colour for small moments: matches, badges, hearts, what's new. Change it here. */
-  --pop: #2f4f96;
+  --pop: #a84b2a;
   --pop-ink: #fafafa;
-  --pop-soft: rgb(47 79 150 / 0.1);
+  --pop-soft: rgb(168 75 42 / 0.1);
   --redact: #141416;
   --danger: #b42318;
   --glass: rgb(244 244 245 / 0.76);
@@ -50,9 +50,9 @@
     --accent-strong: #d4d4d8;
     --accent-ink: #0b0b0c;
     --accent-soft: rgb(242 242 243 / 0.08);
-    --pop: #9fb4ee;
+    --pop: #e8916d;
     --pop-ink: #0b0b0c;
-    --pop-soft: rgb(159 180 238 / 0.14);
+    --pop-soft: rgb(232 145 109 / 0.15);
     --redact: #f2f2f3;
     --danger: #ff8070;
     --glass: rgb(11 11 12 / 0.74);
@@ -245,10 +245,15 @@ p { text-wrap: pretty; }
 .msg.me .reactions { left: 0.4rem; }
 .react-pill {
   display: inline-flex; align-items: center; gap: 0.2rem; height: 1.85rem; padding: 0 0.5rem; border-radius: 999px;
-  border: 2px solid var(--bg); background: var(--surface); box-shadow: var(--shadow-sm); cursor: pointer;
+  border: 0; background: var(--surface); cursor: pointer;
+  /* Floats over the bubble's corner on a soft shadow, no ring around it. */
+  box-shadow: 0 1px 2px rgb(20 20 30 / 0.1), 0 3px 10px rgb(20 20 30 / 0.1);
   font-family: var(--emoji); font-size: 1.05rem; line-height: 1; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
 }
-.react-pill.mine { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.react-pill.mine { background: color-mix(in oklab, var(--pop) 14%, var(--surface)); }
+.react-pill.mine .n { color: var(--pop); }
+@media (prefers-color-scheme: dark) { .react-pill { background: var(--surface-2); box-shadow: 0 2px 10px rgb(0 0 0 / 0.5); } .react-pill.mine { background: color-mix(in oklab, var(--pop) 22%, var(--surface-2)); } }
+@media (prefers-contrast: more) { .react-pill { box-shadow: inset 0 0 0 1.5px var(--line); } }
 .react-pill .n { font-family: var(--font); font-size: 0.6875rem; font-weight: 700; color: var(--muted); }
 .bubble.jumbo + .reactions { bottom: -0.9rem; }
 
