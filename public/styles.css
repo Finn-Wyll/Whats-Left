@@ -867,7 +867,7 @@ button.prompt .reply {
   .chat.open { box-shadow: -12px 0 40px rgb(0 0 0 / 0.12); }
   .chat-head .back { display: inline-grid; margin-left: -0.6rem; }
   .chat-head { padding: 0.6rem 0.85rem; }
-  .topbar .brand-word { display: none; }
+  .topbar .brand { display: none; }
   .deck { height: 490px; }
   .choice-pair .option { gap: 1rem; }
 }
