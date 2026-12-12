@@ -175,6 +175,7 @@ p { text-wrap: pretty; }
   background: var(--redact);
 }
 .bubble.me .redact { background: var(--accent-ink); }
+#demo-out .redact { transform-origin: left center; }
 
 /* ---------- Auras (anonymous avatars) ---------- */
 .aura {
@@ -389,6 +390,13 @@ button.prompt .reply {
   background: radial-gradient(circle, color-mix(in oklab, var(--text) 7%, transparent), transparent 65%);
 }
 .hero-actions { display: flex; gap: 0.75rem; margin-top: 2.25rem; flex-wrap: wrap; }
+@media (max-width: 480px) {
+  .hero-actions { display: grid; }
+}
+/* Word masks for headlines that rise into place (landing-motion.js).
+   The padding keeps descenders like the "y" in "they" from being clipped. */
+.wm { display: inline-block; overflow: clip; vertical-align: top; padding: 0 0.06em 0.16em; margin: 0 -0.06em -0.16em; }
+.wi { display: inline-block; will-change: transform; }
 
 .deck-wrap { display: grid; justify-items: center; gap: 1.5rem; }
 .deck { position: relative; width: min(360px, 86vw); height: 500px; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -398,6 +406,7 @@ button.prompt .reply {
   will-change: transform;
 }
 .card:active { cursor: grabbing; }
+.card { transition: opacity 260ms ease-out; }
 .card-top { display: flex; align-items: center; gap: 0.85rem; }
 .card-top .alias { font-weight: 700; font-size: 1.125rem; letter-spacing: -0.015em; }
 .card .score {
@@ -421,7 +430,7 @@ button.prompt .reply {
 
 .round { border-top: 1px solid var(--line); }
 .timeline { list-style: none; margin: 3.5rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 1.5rem; position: relative; }
-.timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 0.95rem; height: 2px; background: linear-gradient(90deg, var(--line), var(--accent)); }
+.timeline::before { content: ""; position: absolute; left: 0; right: 0; top: 0.95rem; height: 2px; background: linear-gradient(90deg, var(--line), var(--accent)); transform: scaleX(var(--draw, 1)); transform-origin: left; }
 .timeline li { display: grid; gap: 0.5rem; align-content: start; padding-top: 0; position: relative; }
 .tl-when {
   justify-self: start; position: relative; z-index: 1;
@@ -854,7 +863,7 @@ button.prompt .reply {
   .filter-copy { order: -1; }
   .round { padding: 4.5rem 1.25rem; }
   .timeline { grid-template-columns: 1fr; gap: 1.75rem; padding-left: 1.5rem; }
-  .timeline::before { left: 0.3rem; right: auto; top: 0.5rem; bottom: 0.5rem; width: 2px; height: auto; background: linear-gradient(180deg, var(--line), var(--accent)); }
+  .timeline::before { left: 0.3rem; right: auto; top: 0.5rem; bottom: 0.5rem; width: 2px; height: auto; background: linear-gradient(180deg, var(--line), var(--accent)); transform: scaleY(var(--draw, 1)); transform-origin: top; }
   .timeline li::before { content: ""; position: absolute; left: -1.5rem; top: 0.55rem; width: 0.65rem; height: 0.65rem; border-radius: 999px; background: var(--bg); border: 2px solid var(--accent); }
   .tl-when { margin-bottom: 0.25rem; }
   .nav-links a { display: none; }

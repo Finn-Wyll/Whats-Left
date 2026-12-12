@@ -74,6 +74,7 @@ Note that free Supabase projects pause after about a week without activity and h
 - `lib/questions.js`: the ten sign-up questions and the 30 daily ones, in order.
 - `public/emoji.json`: the emoji list, built from the `emojibase-data` and `emojilib` packages by `npm run build:emoji` (`scripts/build-emoji.js`). Rerun it after updating those packages to pick up new emoji.
 - `public/`: the single-page client in vanilla JS, with spring-based motion in `spring.js` (interruptible, velocity-aware, and it respects reduced-motion settings).
+- `public/landing-motion.js`: the landing page's entrance and scroll motion, built on [anime.js](https://animejs.com) (served from `node_modules` at `/vendor/anime/`). It is only loaded when the visitor hasn't asked for reduced motion.
 
 ## Before real users
 

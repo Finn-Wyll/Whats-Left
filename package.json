@@ -19,6 +19,7 @@
   "homepage": "https://github.com/Finn-Wyll/Whats-Left#readme",
   "dependencies": {
     "@phosphor-icons/web": "^2.1.2",
+    "animejs": "^4.5.0",
     "pg": "^8.23.1"
   },
   "private": true,

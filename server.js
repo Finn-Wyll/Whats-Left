@@ -90,6 +90,7 @@ const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg']);
 const STATIC_ROOTS = [
   ['/vendor/phosphor-fill/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'fill')],
   ['/vendor/phosphor/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'regular')],
+  ['/vendor/anime/', path.join(__dirname, 'node_modules', 'animejs', 'dist', 'bundles')],
   ['/shared/', path.join(__dirname, 'lib')],
   ['/', PUBLIC],
 ];

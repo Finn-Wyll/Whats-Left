@@ -105,6 +105,24 @@ function toast(text, action) {
 function show(viewId) {
   for (const id of ['landing', 'onboarding', 'app']) $('#' + id).hidden = id !== viewId;
   window.scrollTo(0, 0);
+  if (viewId === 'landing') landingShown();
+}
+
+// ---------- Landing motion ----------
+// anime.js is only fetched when motion is welcome. If it is late or missing,
+// the page simply appears without the entrance.
+let motion = null;
+const motionReady = reduceMotion.matches
+  ? Promise.resolve(null)
+  : import('./landing-motion.js').then((m) => (motion = m)).catch(() => null);
+let landingSeen = false;
+const landingCtl = {};
+
+function landingShown() {
+  if (landingSeen) return;
+  landingSeen = true;
+  if (motion) motion.intro({ dealDeck: landingCtl.dealDeck });
+  motionReady.then((m) => m?.scroll({ typeDemo: landingCtl.typeDemo, countPeople: () => landingCtl.countPeople?.() }));
 }
 
 // ---------- Landing: example deck ----------
@@ -145,6 +163,33 @@ function initDeck() {
     });
   layout(true);
 
+  let touched = false;
+  landingCtl.dealDeck = (delay = 0) => {
+    const n = order.length;
+    order.forEach((ci, i) => {
+      const c = cards[ci];
+      c.y.jump(260 + i * 20);
+      c.r.jump(i % 2 ? 9 : -9);
+      c.s.jump(0.92);
+      c.el.style.opacity = '0';
+      // Back cards land first, the top card last, like a hand dealing them.
+      setTimeout(() => {
+        c.el.style.opacity = '';
+        const p = slot(i);
+        c.y.to(p.y, { damping: 0.82, response: 0.55, precision: 0.05 });
+        c.r.to(p.r, { damping: 0.85, response: 0.55, precision: 0.05 });
+        c.s.to(p.s, { response: 0.5, precision: 0.0005 });
+      }, delay + (n - 1 - i) * 110);
+    });
+    // Once, if nobody has touched it: lean the top card left and let it spring back.
+    setTimeout(() => {
+      if (touched) return;
+      const top = cards[order[0]];
+      top.x.to(-34, { response: 0.32, onRest: () => top.x.to(0, { damping: 0.7, response: 0.5 }) });
+      top.r.to(-3, { response: 0.32, onRest: () => top.r.to(0, { damping: 0.7, response: 0.5 }) });
+    }, delay + 2200);
+  };
+
   const sendAway = (dir, velocity = 1400) => {
     const top = cards[order[0]];
     top.r.to(dir * 18, { response: 0.5 });
@@ -159,13 +204,14 @@ function initDeck() {
     });
     top.y.to(-30, { response: 0.45 });
   };
-  $('[data-action="deck-next"]').addEventListener('click', () => sendAway(1));
+  $('[data-action="deck-next"]').addEventListener('click', () => ((touched = true), sendAway(1)));
 
   // Drag the top card: 1:1 tracking, release velocity decides where it goes.
   let drag = null;
   deck.addEventListener('pointerdown', (e) => {
     const top = cards[order[0]];
     if (!top.el.contains(e.target)) return;
+    touched = true;
     deck.setPointerCapture(e.pointerId);
     for (const k of ['x', 'y', 'r']) top[k].stop();
     drag = { top, x0: e.clientX - top.x.value, y0: e.clientY - top.y.value, hist: [] };
@@ -200,12 +246,40 @@ function initLanding() {
   const name = $('#demo-name');
   const msg = $('#demo-msg');
   const out = $('#demo-out');
+  let bars = 0;
   const update = () => {
     const { parts } = Censor.censor(msg.value || ' ', [name.value]);
     out.innerHTML = partsHtml(parts);
+    const now = out.querySelectorAll('.redact');
+    if (now.length > bars && motion) motion.growBar(now[now.length - 1]);
+    bars = now.length;
   };
-  name.addEventListener('input', update);
-  msg.addEventListener('input', update);
+  // The example types itself out the first time it is seen, unless you got there first.
+  let typing = 0;
+  const stopTyping = () => clearTimeout(typing);
+  landingCtl.typeDemo = () => {
+    if (document.activeElement === msg || document.activeElement === name) return;
+    const full = msg.value;
+    let i = 0;
+    const step = () => {
+      msg.value = full.slice(0, ++i);
+      update();
+      if (i < full.length) typing = setTimeout(step, full[i - 1] === ' ' ? 90 : 38 + Math.random() * 40);
+      else out.removeAttribute('aria-busy');
+    };
+    msg.value = '';
+    out.setAttribute('aria-busy', 'true');
+    update();
+    typing = setTimeout(step, 200);
+  };
+  for (const el of [name, msg]) {
+    el.addEventListener('focus', () => {
+      if (!typing) return;
+      stopTyping();
+      out.removeAttribute('aria-busy');
+    });
+    el.addEventListener('input', update);
+  }
   update();
   initDeck();
 
@@ -214,6 +288,10 @@ function initLanding() {
     .then(({ questions, round }) => {
       state.questions = questions;
       state.round = round;
+      landingCtl.countPeople = () => {
+        const el = live.querySelector('[data-n]');
+        if (el && motion) motion.count(el, Number(el.dataset.n));
+      };
       const people = round.people === 1 ? '1 person has' : `${round.people} people have`;
       // The copy assumes month-long rounds; describe shorter test rounds honestly.
       const len = round.endsAt - round.startsAt;
@@ -223,7 +301,8 @@ function initLanding() {
         last[last.length - 1].textContent = 'End';
       }
       const joining = round.joinUntil > Date.now() ? ` Joining closes in ${countdown(round.joinUntil - Date.now())}.` : '';
-      live.innerHTML = `<i class="ph ph-hourglass-medium" aria-hidden="true"></i> This round: ${people} joined, ${round.today ? `day ${round.today} of ${round.days}` : 'starting soon'}.${joining}`;
+      const peopleHtml = people.replace(/^\d+/, (n) => `<span class="tabular" data-n="${n}">${n}</span>`);
+      live.innerHTML = `<i class="ph ph-hourglass-medium" aria-hidden="true"></i><span>This round: ${peopleHtml} joined, ${round.today ? `day ${round.today} of ${round.days}` : 'starting soon'}.${joining}</span>`;
     })
     .catch(() => {});
 
@@ -2236,5 +2315,7 @@ window.addEventListener('pageshow', () => {
       state.token = null;
     }
   }
+  // Give the landing motion a moment to load so the entrance can play.
+  await Promise.race([motionReady, new Promise((r) => setTimeout(r, 800))]);
   show('landing');
 })();
