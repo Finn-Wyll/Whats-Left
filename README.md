@@ -38,6 +38,8 @@ Settings (environment variables):
 | `DATABASE_URL` | none | A Postgres connection string (Neon, Supabase, or any other). When set, state is saved there instead of the file, and the app won't start if it can't reach the database |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | generated | Keys for push notifications. Without them the server makes a pair once and keeps it with the rest of the data. Set them only if you want to manage the keys yourself; changing them later means everyone has to turn notifications on again |
 | `VAPID_SUBJECT` | the site's address | A `mailto:` or `https:` address push services can use to contact you about your notifications |
+| `SMTP_URL` | none | The email account that sends sign-up and sign-in codes, as an SMTP address, for example `smtps://you%40gmail.com:app-password@smtp.gmail.com:465` (write the `@` in the username as `%40`). **Needed for real users.** Without it, codes are only printed in the server log |
+| `MAIL_FROM` | the SMTP account | Who the code emails come from, for example `What's Left <you@gmail.com>` |
 | `DATABASE_SSL` | `verify` | `no-verify` for Supabase; `off` for a local database without SSL |
 
 ## Deploy for free on Render
@@ -65,11 +67,23 @@ Note that free Supabase projects pause after about a week without activity and h
 
 **Settings for a test run versus a real round.** The blueprint sets `DEMO_USERS=12` and `ROUND_MINUTES=1440`, so a visitor has people to talk to and a new question every 48 minutes. For a real round with your friends, delete both under the service's **Environment** tab: rounds then last 30 days, with no demo people. Any round already running keeps its length; the change applies to the next round. Without `DATABASE_URL`, the app saves to `data/db.json` instead, which is fine locally.
 
+## Signing up and signing in
+
+People join with their email: after the questions, they get a 6-digit code by email and type it in. The same email signs them in on any other phone or browser (**Sign in** at the top of the landing page). Nobody else ever sees anyone's email. Codes last 10 minutes, work once, and stop after five wrong tries. Each address can get at most one code every 30 seconds and six an hour.
+
+Sending the emails is free with a Gmail account (up to about 500 a day):
+
+1. Turn on 2-Step Verification for the Google account.
+2. Open [App passwords](https://myaccount.google.com/apppasswords) and make one called "What's Left". Google shows a 16-letter password.
+3. In Render, under the service's **Environment** tab, add `SMTP_URL` = `smtps://you%40gmail.com:the16letterpassword@smtp.gmail.com:465` (no spaces in the password, and `%40` instead of the `@` in your address). Optionally add `MAIL_FROM` = `What's Left <you@gmail.com>`.
+
+Any other email service that offers SMTP works the same way.
+
 ## Home Screen app and notifications
 
 What's Left can be added to the Home Screen and sends notifications for new messages, each day's question, and the reveal. The app asks right after someone joins. If they choose **Not now**, it asks again 2, 5 and 10 days later, then stops. They can always turn notifications on or off in their profile.
 
-- **iPhone (iOS 16.4 or later):** open the site in Safari, tap Share, then **Add to Home Screen**. Notifications only work in the Home Screen app, so open it from there and turn them on in your profile. The profile shows these steps to iPhone users who haven't added it yet. The Home Screen app has its own storage, separate from Safari's, so Safari passes it a one-time sign-in code (valid for a week) and the app opens already signed in. If it doesn't, the app offers **I have a code**, and the code is shown in the profile in Safari.
+- **iPhone (iOS 16.4 or later):** open the site in Safari, tap Share, then **Add to Home Screen**. Notifications only work in the Home Screen app, so open it from there and turn them on in your profile. The profile shows these steps to iPhone users who haven't added it yet. The Home Screen app has its own storage, separate from Safari's, so Safari passes it a one-time sign-in code (valid for a week) and the app opens already signed in. If it doesn't, people sign in there with their email.
 - **Android:** Chrome allows notifications straight away, and the profile offers an **Add to Home Screen** button when Chrome allows it.
 
 Notifications need HTTPS, which Render provides. They are only sent while the app isn't open on screen, and messages never include the sender's name before the reveal. Demo rounds don't send the daily-question or reveal notifications.

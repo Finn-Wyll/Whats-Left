@@ -307,10 +307,10 @@ function initLanding() {
     .catch(() => {});
 
   if (state.token) $('[data-action="resume"]').hidden = false;
-  // Signed out in the iPhone Home Screen app: offer to sign in with a code from Safari.
+  // Signed out in the iPhone Home Screen app: signing in matters more than the demo.
   if (!state.token && isIOS && isStandalone()) {
-    $('[data-action="have-code"]').hidden = false;
-    $('[data-action="demo"]').hidden = true;
+    $('.hero [data-action="signin"]').hidden = false;
+    $('.hero [data-action="demo"]').hidden = true;
   }
 }
 
@@ -482,53 +482,198 @@ function genderStep() {
   return el;
 }
 
+// Email and code, used by the last sign-up step and by Sign in. `finish(email,
+// code)` does the work once the code is typed; whatever it throws is shown.
+function emailCodeForm(el, { email = '', finish, button }) {
+  let sentTo = null;
+  const box = $('.email-box', el);
+  const showEmail = () => {
+    sentTo = null;
+    box.innerHTML = `
+      <form class="field" novalidate>
+        <label for="f-email">Email</label>
+        <input class="input" id="f-email" type="email" name="email" autocomplete="email" inputmode="email" spellcheck="false" autocapitalize="off" maxlength="254" required placeholder="you@example.com" value="${esc(email)}" aria-describedby="email-error" />
+        <p class="error" id="email-error" role="alert"></p>
+        <div class="step-actions"><button class="btn btn-primary btn-lg" type="submit">Send code <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>
+      </form>`;
+    const form = $('form', box);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      email = $('#f-email', box).value.trim();
+      const btn = $('button[type="submit"]', form);
+      if (!email.includes('@')) {
+        $('.error', box).textContent = 'Add your email address to continue.';
+        return $('#f-email', box).focus();
+      }
+      btn.disabled = true;
+      btn.textContent = 'Sending…';
+      try {
+        await api('/api/email/code', { method: 'POST', body: { email } });
+        showCode();
+      } catch (err) {
+        // No email set up here (the preview): carry on without a code.
+        if (err.status === 404) return finish(null, null).catch((e2) => ($('.error', box).textContent = e2.message));
+        $('.error', box).textContent = err.message;
+        btn.disabled = false;
+        btn.innerHTML = 'Send code <i class="ph ph-arrow-right" aria-hidden="true"></i>';
+      }
+    });
+    setTimeout(() => $('#f-email', box)?.focus({ preventScroll: true }), 60);
+  };
+  const showCode = () => {
+    sentTo = email;
+    box.innerHTML = `
+      <p class="sub sent-to">We sent a 6-digit code to <strong>${esc(email)}</strong>. It works for 10 minutes.</p>
+      <form class="field" novalidate>
+        <label for="f-code">Code</label>
+        <input class="input code-input" id="f-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" required placeholder="123456" aria-describedby="code-error" />
+        <p class="error" id="code-error" role="alert"></p>
+        <div class="step-actions"><button class="btn btn-primary btn-lg" type="submit">${button}</button></div>
+      </form>
+      <div class="code-links">
+        <button type="button" class="link-btn" data-resend>Send a new code</button>
+        <button type="button" class="link-btn" data-change>Use a different email</button>
+      </div>`;
+    const form = $('form', box);
+    const input = $('#f-code', box);
+    const btn = $('button[type="submit"]', form);
+    const submit = async () => {
+      const code = input.value.replace(/\D/g, '');
+      if (code.length !== 6) {
+        $('.error', box).textContent = 'The code has 6 digits.';
+        return input.focus();
+      }
+      btn.disabled = true;
+      $('.error', box).textContent = '';
+      try {
+        await finish(email, code);
+      } catch (err) {
+        $('.error', box).textContent = err.message;
+        btn.disabled = false;
+        btn.innerHTML = button;
+        input.select();
+      }
+    };
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submit();
+    });
+    // A pasted or autofilled code goes straight through.
+    input.addEventListener('input', () => {
+      if (input.value.replace(/\D/g, '').length === 6 && !btn.disabled) submit();
+    });
+    $('[data-resend]', box).addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try {
+        await api('/api/email/code', { method: 'POST', body: { email: sentTo } });
+        toast('New code sent');
+      } catch (err) {
+        $('.error', box).textContent = err.message;
+      }
+      setTimeout(() => (b.disabled = false), 30000);
+    });
+    $('[data-change]', box).addEventListener('click', showEmail);
+    setTimeout(() => input.focus({ preventScroll: true }), 60);
+  };
+  showEmail();
+}
+
+async function join(email, code) {
+  try {
+    const data = await api('/api/join', {
+      method: 'POST',
+      body: {
+        name: flow.profile.name,
+        otherNames: flow.profile.otherNames.split(',').map((s) => s.trim()).filter(Boolean),
+        handle: flow.profile.handle,
+        gender: flow.profile.gender,
+        adult: flow.profile.adult,
+        answers: flow.answers,
+        ...(email ? { email, code } : {}),
+      },
+    });
+    state.token = data.token;
+    localStorage.setItem(TOKEN_KEY, data.token);
+    applyMe(data);
+    if (data.existing) {
+      toast('You had already joined this round. Welcome back.');
+      openApp();
+    } else openApp({ celebrate: true });
+  } catch (err) {
+    if (err.code !== 'more_questions') throw err;
+    // The sign-up questions changed while they were answering: add the new ones.
+    // The code is checked last on the server, so it still works afterwards.
+    const data = await api('/api/questions');
+    state.questions = data.questions;
+    state.round = data.round;
+    const extra = state.questions.filter((q) => q.day === 0 && flow.answers[q.id] === undefined).map((q) => q.id);
+    flow.steps.splice(flow.steps.length - 1, 0, ...extra);
+    flow.index = flow.steps.length - 1 - extra.length;
+    flow.pending = { email, code };
+    toast('New questions just opened');
+    renderFlow(1);
+  }
+}
+
 function doneStep() {
   const el = document.createElement('div');
   el.className = 'step';
   el.innerHTML = `
-    <span class="kicker">All set</span>
-    <h2>That is everything for now.</h2>
-    <p class="sub">We will find your five closest matches. More questions open during the round, and every answer can change who they are.</p>
-    <p class="error" role="alert"></p>
-    <div class="step-actions"><button class="btn btn-primary btn-lg" data-join>Meet your five <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>`;
-  $('[data-join]', el).addEventListener('click', async (e) => {
-    const btn = e.currentTarget;
-    btn.disabled = true;
-    btn.innerHTML = 'Finding your five…';
-    try {
-      const data = await api('/api/join', {
-        method: 'POST',
-        body: {
-          name: flow.profile.name,
-          otherNames: flow.profile.otherNames.split(',').map((s) => s.trim()).filter(Boolean),
-          handle: flow.profile.handle,
-          gender: flow.profile.gender,
-          adult: flow.profile.adult,
-          answers: flow.answers,
-        },
+    <span class="kicker">Last step</span>
+    <h2>Where should we send your code?</h2>
+    <p class="sub">Your email signs you in on any phone. Nobody else sees it, and we only email you codes.</p>
+    <div class="email-box"></div>`;
+  // Back from extra questions that opened while joining: the code is still good.
+  if (flow.pending) {
+    const { email, code } = flow.pending;
+    flow.pending = null;
+    if (code) {
+      $('.email-box', el).innerHTML = '<p class="sub">Finding your five…</p>';
+      join(email, code).catch((err) => {
+        toast(err.message);
+        emailCodeForm(el, { email, finish: join, button: 'Meet your five <i class="ph ph-arrow-right" aria-hidden="true"></i>' });
       });
-      state.token = data.token;
-      localStorage.setItem(TOKEN_KEY, data.token);
-      applyMe(data);
-      openApp({ celebrate: true });
-    } catch (err) {
-      if (err.code === 'more_questions') {
-        // The sign-up questions changed while they were answering: add the new ones.
-        const data = await api('/api/questions');
-        state.questions = data.questions;
-        state.round = data.round;
-        const extra = state.questions.filter((q) => q.day === 0 && flow.answers[q.id] === undefined).map((q) => q.id);
-        flow.steps.splice(flow.steps.length - 1, 0, ...extra);
-        flow.index = flow.steps.length - 1 - extra.length;
-        toast('New questions just opened');
-        return renderFlow(1);
-      }
-      $('.error', el).textContent = err.message;
-      btn.disabled = false;
-      btn.innerHTML = 'Meet your five <i class="ph ph-arrow-right" aria-hidden="true"></i>';
+      return el;
     }
-  });
+  }
+  emailCodeForm(el, { email: flow.email || '', finish: join, button: 'Meet your five <i class="ph ph-arrow-right" aria-hidden="true"></i>' });
   return el;
+}
+
+// Sign in on a new phone, a new browser, or the iPhone Home Screen app.
+function openSigninSheet() {
+  const el = document.createElement('div');
+  el.className = 'step signin';
+  el.innerHTML = `
+    <h2>Sign in</h2>
+    <p class="sub">Use the email you joined with. We’ll send you a code.</p>
+    <div class="email-box"></div>`;
+  emailCodeForm(el, {
+    button: 'Sign in',
+    finish: async (email, code) => {
+      if (!email) throw new Error('Sign-in by email is not set up here.');
+      try {
+        const data = await api('/api/signin', { method: 'POST', body: { email, code } });
+        state.token = data.token;
+        localStorage.setItem(TOKEN_KEY, data.token);
+        applyMe(data);
+        closeSheet();
+        openApp();
+      } catch (err) {
+        if (err.code !== 'no_account') throw err;
+        flow.email = email;
+        $('.email-box', el).innerHTML = `
+          <p class="sub">Nobody has joined with <strong>${esc(email)}</strong> yet.</p>
+          <div class="step-actions"><button class="btn btn-primary btn-lg" data-start>Start the questions <i class="ph ph-arrow-right" aria-hidden="true"></i></button></div>`;
+        $('[data-start]', el).addEventListener('click', () => {
+          closeSheet();
+          startOnboarding().catch((e) => toast(e.message));
+        });
+      }
+    },
+  });
+  openSheet(el, 'Sign in');
 }
 
 // ---------- App ----------
@@ -2077,6 +2222,7 @@ function openMenu() {
   el.innerHTML = `
     <div class="profile-head">${auraHtml(state.me, 'xl')}<div><div class="muted small">Others see you as</div><h2>${esc(state.me.alias)}</h2></div></div>
     <p class="sub" style="margin:0">${state.me.name ? `Your name, ${esc(state.me.name)}, is hidden from everyone until the round ends, then shown only to people you both wrote to.` : 'Your real name is hidden from everyone until the round ends, then shown only to people you both wrote to.'}</p>
+    ${state.me.email ? `<p class="muted small signed-in">Signs in with <strong>${esc(state.me.email)}</strong></p>` : ''}
     <section class="notify" aria-labelledby="notify-title"></section>
     <div class="step-actions">
       <button class="btn btn-ghost btn-md" data-close>Done</button>
@@ -2191,8 +2337,8 @@ async function syncPush() {
 
 // An iPhone Home Screen app has its own storage, apart from Safari's, so it
 // would open signed out. Safari gets a one-time code and puts it in the
-// manifest's start address, so the Home Screen app opens signed in. The code
-// is also shown, to type in if it doesn't.
+// manifest's start address, so the Home Screen app opens signed in. If it
+// doesn't, people sign in there with their email.
 let handoffCode = null;
 async function prepareHandoff() {
   if (!isIOS || isStandalone() || state.round?.sandbox || handoffCode) return;
@@ -2203,10 +2349,7 @@ async function prepareHandoff() {
   }
   const link = document.querySelector('link[rel="manifest"]');
   if (link) link.href = `/manifest.webmanifest?handoff=${handoffCode}`;
-  const shown = $('.handoff-code');
-  if (shown) shown.textContent = codeText(handoffCode);
 }
-const codeText = (c) => (c ? `${c.slice(0, 4)}-${c.slice(4)}` : '');
 
 function iosStepsHtml(last = 'Open What’s Left from your Home Screen and turn notifications on.') {
   return `<ol class="notify-steps">
@@ -2214,7 +2357,7 @@ function iosStepsHtml(last = 'Open What’s Left from your Home Screen and turn 
     <li>Choose <strong>Add to Home Screen</strong>.</li>
     <li>${last}</li>
   </ol>
-  <p class="notify-sub">If the app asks for a code, enter <strong class="handoff-code tabular">${codeText(handoffCode) || '…'}</strong></p>`;
+  ${state.me?.email ? `<p class="notify-sub">If it asks you to sign in, use <strong>${esc(state.me.email)}</strong>.</p>` : ''}`;
 }
 
 async function claimCode(code) {
@@ -2223,38 +2366,6 @@ async function claimCode(code) {
   localStorage.setItem(TOKEN_KEY, data.token);
   applyMe(data);
   return data;
-}
-
-// Signing in on the Home Screen app with a code from Safari, if the app opened signed out.
-function openCodeSheet() {
-  const el = document.createElement('div');
-  el.className = 'step';
-  el.innerHTML = `
-    <h2>Pick up where you left off</h2>
-    <p class="sub">In Safari, open What’s Left and tap your profile. Your code is under Notifications.</p>
-    <form class="field code-form" novalidate>
-      <label for="handoff-input">Code</label>
-      <input id="handoff-input" class="input code-input" name="code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="12" placeholder="ABCD-2345" aria-describedby="handoff-error" />
-      <p class="error" id="handoff-error" role="alert"></p>
-      <button class="btn btn-primary btn-lg btn-block" type="submit">Continue</button>
-    </form>`;
-  const form = $('form', el);
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = $('button[type="submit"]', form);
-    btn.disabled = true;
-    $('.error', el).textContent = '';
-    try {
-      await claimCode($('#handoff-input', el).value);
-      closeSheet();
-      openApp();
-    } catch (err) {
-      $('.error', el).textContent = err.message;
-      btn.disabled = false;
-      $('#handoff-input', el).focus();
-    }
-  });
-  openSheet(el, 'Sign in with a code');
 }
 
 // The notifications part of the profile sheet.
@@ -2517,8 +2628,8 @@ document.addEventListener('click', (e) => {
       return startOnboarding().catch((err) => toast(err.message));
     case 'resume':
       return openApp();
-    case 'have-code':
-      return openCodeSheet();
+    case 'signin':
+      return openSigninSheet();
     case 'demo':
       return openDemoSheet();
     case 'demo-day':

@@ -9,6 +9,7 @@ const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
 const webpush = require('web-push');
+const nodemailer = require('nodemailer');
 const { createCore } = require('./lib/core');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -21,7 +22,50 @@ const coreOptions = {
   demoUsers: Number(process.env.DEMO_USERS) || 0,
   randomId: (n) => crypto.randomBytes(n).toString('base64url'),
   notify: (user, payload) => sendPush(user, payload),
+  sendMail: (to, message) => sendMail(to, message),
 };
+
+// ---------- Email ----------
+
+// Sign-up and sign-in codes go out by email. SMTP_URL is any SMTP account, for
+// example a Gmail address with an app password:
+//   smtps://you%40gmail.com:your-app-password@smtp.gmail.com:465
+// MAIL_FROM sets the sender (defaults to the SMTP account). Without SMTP_URL
+// the codes are printed in the server log instead, which is only fit for testing.
+const mailer = process.env.SMTP_URL ? nodemailer.createTransport(process.env.SMTP_URL) : null;
+function mailFrom() {
+  if (process.env.MAIL_FROM) return process.env.MAIL_FROM;
+  try {
+    return `What's Left <${decodeURIComponent(new URL(process.env.SMTP_URL).username)}>`;
+  } catch {
+    return undefined;
+  }
+}
+async function sendMail(to, { subject, text }) {
+  if (!mailer) {
+    console.log(`Email to ${to} (SMTP_URL is not set, so it was not sent): ${subject}`);
+    return;
+  }
+  try {
+    await mailer.sendMail({ from: mailFrom(), to, subject, text });
+  } catch (err) {
+    console.error('Email failed:', err.message);
+    throw Object.assign(new Error('We could not send the email. Try again in a minute.'), { status: 502 });
+  }
+}
+
+// Asking for codes is limited per connection too, so nobody can use the site to flood inboxes.
+const codeAsks = new Map();
+function tooManyCodeAsks(req) {
+  // Behind Render's proxy: the address its edge saw, not one the client could write itself.
+  const forwarded = String(req.headers['x-forwarded-for'] || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const ip = req.headers['cf-connecting-ip'] || req.headers['true-client-ip'] || forwarded[forwarded.length - 1] || req.socket.remoteAddress || '';
+  const now = Date.now();
+  const recent = (codeAsks.get(ip) || []).filter((t) => t > now - 10 * 60 * 1000);
+  if (codeAsks.size > 5000) codeAsks.clear();
+  codeAsks.set(ip, [...recent, now]);
+  return recent.length >= 10;
+}
 
 // ---------- Push notifications ----------
 
@@ -193,7 +237,16 @@ async function handleApi(req, res, url) {
       return send(res, 400, { error: 'That request did not look right.' });
     }
   }
-  const out = await core.handle({ method: req.method, path: url.pathname, token, body });
+  if (req.method === 'POST' && url.pathname === '/api/email/code' && tooManyCodeAsks(req)) {
+    return send(res, 429, { error: 'Too many codes asked for. Try again in a few minutes.' });
+  }
+  let out;
+  try {
+    out = await core.handle({ method: req.method, path: url.pathname, token, body });
+  } catch (err) {
+    if (err.status !== 502) throw err;
+    out = { status: 502, body: { error: err.message } };
+  }
   send(res, out.status, out.body);
 }
 
@@ -234,6 +287,7 @@ async function start() {
   server.listen(PORT, () => {
     const mins = core.ROUND_MS / 60000;
     const demo = coreOptions.demoUsers;
+    if (!mailer) console.log('SMTP_URL is not set: sign-up and sign-in codes are printed here instead of emailed.');
     console.log(`What's Left on http://localhost:${PORT}  (rounds last ${mins} min, a new question every ${+(core.DAY_MS / 60000).toFixed(2)} min${demo ? `, ${demo} demo people per round` : ''}; saving to ${storage.label})`);
   });
 }

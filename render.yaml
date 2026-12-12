@@ -20,6 +20,10 @@ services:
       # paste your Neon connection string.
       - key: DATABASE_URL
         sync: false
+      # The email account that sends sign-up codes (see the README). Kept out
+      # of this file because it holds a password.
+      - key: SMTP_URL
+        sync: false
       # Feedback settings: 12 demo people to talk to, and a 24-hour round,
       # so each of the 30 "days" lasts 48 minutes. Remove both for real rounds.
       - key: DEMO_USERS
