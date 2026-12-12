@@ -20,9 +20,9 @@
   --accent-ink: #fafafa;
   --accent-soft: rgb(20 20 22 / 0.055);
   /* One restrained colour for small moments: matches, badges, hearts, what's new. Change it here. */
-  --pop: #a84b2a;
+  --pop: #b03a5b;
   --pop-ink: #fafafa;
-  --pop-soft: rgb(168 75 42 / 0.1);
+  --pop-soft: rgb(176 58 91 / 0.1);
   --redact: #141416;
   --danger: #b42318;
   --glass: rgb(244 244 245 / 0.76);
@@ -50,9 +50,9 @@
     --accent-strong: #d4d4d8;
     --accent-ink: #0b0b0c;
     --accent-soft: rgb(242 242 243 / 0.08);
-    --pop: #e8916d;
+    --pop: #ec8fa8;
     --pop-ink: #0b0b0c;
-    --pop-soft: rgb(232 145 109 / 0.15);
+    --pop-soft: rgb(236 143 168 / 0.15);
     --redact: #f2f2f3;
     --danger: #ff8070;
     --glass: rgb(11 11 12 / 0.74);
