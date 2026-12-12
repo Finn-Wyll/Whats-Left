@@ -511,6 +511,20 @@ button.prompt .reply {
 .notice .btn { justify-self: start; background: rgb(255 255 255 / 0.95); color: #a81f4c; box-shadow: none; }
 
 /* ---------- Today's question ---------- */
+/* Demo round controls: tinted so they read as a control panel, not as content */
+.demo-card {
+  background: var(--accent-soft); border-radius: 22px; padding: 0.75rem 0.75rem 0.85rem 1rem; margin: 0 0 0.75rem;
+  display: grid; gap: 0.5rem;
+}
+.demo-top { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-height: 2.5rem; }
+.demo-tag { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
+.demo-card p { margin: 0; font-size: 0.875rem; line-height: 1.4; padding-right: 0.25rem; }
+.demo-card .demo-leave { margin: -0.25rem -0.25rem -0.25rem 0; color: var(--accent); }
+.demo-card .demo-leave:hover { background: color-mix(in oklab, var(--accent-soft) 70%, var(--accent)); color: var(--accent-ink); }
+.demo-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; padding-top: 0.15rem; }
+.demo-actions .btn-ghost { background: var(--surface); gap: 0.4rem; }
+.demo-actions .btn-ghost:hover:not(:disabled) { background: var(--surface); box-shadow: var(--shadow-sm); }
+
 .today {
   background: var(--surface); border-radius: 22px; padding: 1rem 1rem 0.9rem; margin: 0 0 0.5rem;
   box-shadow: var(--shadow-sm); display: grid; gap: 0.65rem;

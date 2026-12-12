@@ -10,6 +10,7 @@ You answer a few questions and get your **five best-fitting matches**. Everyone 
 - **Keep one person.** Your five re-rank every day as answers come in. If you don't want to lose someone, keep them: tap Keep in their chat or profile. You can keep one person at a time, and set or change your keep once a day. Keeping someone new sends the previous person back into the pool, though any conversation stays in Messages. Your kept person sits in their own row outside your five, so your five keeps offering new people, and they stay whatever the scores do. The person you keep sees you in a "Kept you" row and gets a notice, so they can message you too. If you swap your keep, you leave their row, but any conversation you had stays.
 - **Joining.** A round takes new people for its first 7 days; after that, newcomers start the next round.
 - **The reveal.** When the month ends, everyone you actually talked to (both of you sent at least one message) sees your first name and handle, and you see theirs, at the same moment.
+- **Try a demo.** "Try a demo" on the home page opens a private practice round with 12 pretend people who answer daily and reply to you. A card at the top of your list lets you skip to the next day or straight to the reveal, so you can see the whole month in a few minutes. Nobody real is in a demo round, skipping ahead never touches the real round, and leaving the demo brings back your real sign-in if you had one. Demo rounds are deleted after two days.
 
 ## Run it
 

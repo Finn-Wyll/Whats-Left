@@ -3,6 +3,8 @@ import { SpringValue, project, rubberband, enter, reduceMotion } from './spring.
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const TOKEN_KEY = 'whatsleft.token';
+// While someone tries the demo, their real sign-in waits here.
+const REAL_TOKEN_KEY = 'whatsleft.realToken';
 
 const state = {
   token: localStorage.getItem(TOKEN_KEY),
@@ -511,6 +513,10 @@ async function refresh() {
     if (err.status === 401) return signOut();
     return;
   }
+  afterRefresh();
+}
+// Redraw after new data: announce a new day, and show the reveal when the round ends.
+function afterRefresh() {
   renderList();
   renderChatHead();
   noticeNewKeepers();
@@ -604,6 +610,7 @@ function renderList() {
   const chats = state.contacts.filter((c) => c.lastMessage).sort((a, b) => b.lastMessage.at - a.lastMessage.at);
   const kept = state.contacts.filter((c) => c.kept);
   let html = '';
+  if (state.round.sandbox) html += demoCardHtml();
   if (!over) html += todayHtml([...kept, ...five]);
 
   if (over) {
@@ -612,7 +619,7 @@ function renderList() {
     html += `<h3>Revealed</h3>`;
     html += revealed.length ? revealed.map(contactHtml).join('') : `<p class="list-empty">Nobody this round. A reveal needs both of you to have written.</p>`;
     if (rest.length) html += `<h3>Stayed anonymous</h3>` + rest.map(contactHtml).join('');
-    html += `<div style="padding: 1.25rem 0.5rem"><button class="btn btn-primary btn-sm" data-action="new-round">Join the next round</button></div>`;
+    if (!state.round.sandbox) html += `<div style="padding: 1.25rem 0.5rem"><button class="btn btn-primary btn-sm" data-action="new-round">Join the next round</button></div>`;
   } else {
     if (kept.length) html += `<h3>Kept</h3><div class="five kept-row">${kept.map(fiveHtml).join('')}</div>`;
     // People who kept you, and who you would not otherwise see: you can message them.
@@ -1427,22 +1434,127 @@ function openMenu() {
   el.className = 'step';
   el.innerHTML = `
     <div class="profile-head">${auraHtml(state.me, 'xl')}<div><div class="muted small">Others see you as</div><h2>${esc(state.me.alias)}</h2></div></div>
-    <p class="sub" style="margin:0">Your name, ${esc(state.me.name)}, is hidden from everyone until the round ends, then shown only to people you both wrote to.</p>
+    <p class="sub" style="margin:0">${state.me.name ? `Your name, ${esc(state.me.name)}, is hidden from everyone until the round ends, then shown only to people you both wrote to.` : 'Your real name is hidden from everyone until the round ends, then shown only to people you both wrote to.'}</p>
     <div class="step-actions">
       <button class="btn btn-ghost btn-md" data-close>Done</button>
-      <button class="btn btn-ghost btn-md" data-signout style="color: var(--danger)">Leave on this device</button>
+      <button class="btn btn-ghost btn-md" data-signout style="color: var(--danger)">${state.round.sandbox ? 'Leave demo' : 'Leave on this device'}</button>
     </div>`;
   $('[data-close]', el).addEventListener('click', closeSheet);
   $('[data-signout]', el).addEventListener('click', () => {
+    if (state.round.sandbox) return leaveDemo();
     if (confirm('Leave on this device? You will not be able to get back into these chats.')) signOut();
   });
   openSheet(el, 'Your profile');
 }
 
+// Sign out on this device. Leaving a demo brings back the real sign-in it set aside.
 function signOut() {
-  localStorage.removeItem(TOKEN_KEY);
+  restoreRealToken();
   location.href = '/';
 }
+function restoreRealToken() {
+  const real = localStorage.getItem(REAL_TOKEN_KEY);
+  localStorage.removeItem(REAL_TOKEN_KEY);
+  if (real) localStorage.setItem(TOKEN_KEY, real);
+  else localStorage.removeItem(TOKEN_KEY);
+  return real;
+}
+
+// ---------- Demo ----------
+
+// A private practice round with pretend people, for trying everything in a few minutes.
+function openDemoSheet() {
+  let gender = null;
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <h2>Try it with pretend people</h2>
+    <p class="sub">You get your own practice round with 12 made-up people who answer and reply. Skip ahead a day, or straight to the reveal. Nobody real sees it.</p>
+    <div class="field">
+      <label for="try-name">Your first name <span class="muted">(optional)</span></label>
+      <input id="try-name" class="input" autocomplete="given-name" autocapitalize="words" spellcheck="false" maxlength="40" />
+      <p class="hint"><i class="ph ph-eye-slash" aria-hidden="true"></i>Type it in a chat to watch it get hidden.</p>
+    </div>
+    <div class="field">
+      <span class="label" id="demo-g-label">You are a</span>
+      <div class="choice-pair" role="radiogroup" aria-labelledby="demo-g-label">
+        <button class="option" role="radio" aria-checked="false" data-demo-g="woman"><i class="ph ph-gender-female" aria-hidden="true"></i>Woman</button>
+        <button class="option" role="radio" aria-checked="false" data-demo-g="man"><i class="ph ph-gender-male" aria-hidden="true"></i>Man</button>
+      </div>
+    </div>
+    <p class="error" role="alert"></p>
+    <button class="btn btn-primary btn-lg btn-block" data-demo-go disabled>Start the demo</button>`;
+  const go = $('[data-demo-go]', el);
+  el.querySelectorAll('[data-demo-g]').forEach((b) =>
+    b.addEventListener('click', () => {
+      gender = b.dataset.demoG;
+      el.querySelectorAll('[data-demo-g]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+      go.disabled = false;
+    }),
+  );
+  go.addEventListener('click', async () => {
+    go.disabled = true;
+    go.textContent = 'Setting up your round…';
+    try {
+      const data = await api('/api/demo', { method: 'POST', body: { gender, name: $('#try-name', el).value } });
+      // Keep a real sign-in safe, so leaving the demo brings it back.
+      const real = localStorage.getItem(TOKEN_KEY);
+      if (real && !localStorage.getItem(REAL_TOKEN_KEY) && !state.round?.sandbox) localStorage.setItem(REAL_TOKEN_KEY, real);
+      state.token = data.token;
+      localStorage.setItem(TOKEN_KEY, data.token);
+      applyMe(data);
+      closeSheet();
+      openApp({ celebrate: true });
+    } catch (err) {
+      $('.error', el).textContent = err.message;
+      go.disabled = false;
+      go.textContent = 'Start the demo';
+    }
+  });
+  openSheet(el, 'Try a demo');
+}
+
+function demoCardHtml() {
+  const r = state.round;
+  if (r.over) {
+    return `<section class="demo-card" aria-label="Demo round">
+      <div class="demo-top"><span class="demo-tag"><i class="ph ph-flask" aria-hidden="true"></i>Demo round</span></div>
+      <p>This is the reveal. Everyone you both wrote to now shows their real name.</p>
+      <div class="demo-actions">
+        <button class="btn btn-primary btn-sm" data-action="demo">Start another demo</button>
+        <button class="btn btn-ghost btn-sm" data-action="demo-leave">Leave demo</button>
+      </div>
+    </section>`;
+  }
+  return `<section class="demo-card" aria-label="Demo round">
+    <div class="demo-top">
+      <span class="demo-tag"><i class="ph ph-flask" aria-hidden="true"></i>Demo round</span>
+      <button class="icon-btn demo-leave" data-action="demo-leave" aria-label="Leave demo" title="Leave demo"><i class="ph ph-sign-out" aria-hidden="true"></i></button>
+    </div>
+    <p>Pretend people answer and reply. Skip ahead to see each day’s question, then the reveal.</p>
+    <div class="demo-actions">
+      <button class="btn btn-ghost btn-sm" data-action="demo-day"${r.today >= r.days ? ' disabled' : ''}><i class="ph ph-sun-horizon" aria-hidden="true"></i>Next day</button>
+      <button class="btn btn-ghost btn-sm" data-action="demo-end"><i class="ph ph-sparkle" aria-hidden="true"></i>Skip to reveal</button>
+    </div>
+  </section>`;
+}
+
+let skipping = false;
+async function demoSkip(to) {
+  if (skipping) return;
+  skipping = true;
+  document.querySelectorAll('.demo-card button').forEach((b) => (b.disabled = true));
+  try {
+    applyMe(await api('/api/demo/skip', { method: 'POST', body: { to } }));
+    afterRefresh();
+  } catch (err) {
+    toast(err.message);
+    renderList();
+  } finally {
+    skipping = false;
+  }
+}
+const leaveDemo = () => signOut();
 
 // ---------- Global wiring ----------
 
@@ -1487,6 +1599,14 @@ document.addEventListener('click', (e) => {
       return startOnboarding().catch((err) => toast(err.message));
     case 'resume':
       return openApp();
+    case 'demo':
+      return openDemoSheet();
+    case 'demo-day':
+      return demoSkip('day');
+    case 'demo-end':
+      return demoSkip('end');
+    case 'demo-leave':
+      return leaveDemo();
     case 'flow-back':
       return back();
     case 'close-chat':
@@ -1557,7 +1677,8 @@ window.addEventListener('pageshow', () => {
       applyMe(await api('/api/me'));
       return openApp();
     } catch {
-      localStorage.removeItem(TOKEN_KEY);
+      // An expired demo hands back the real sign-in, if there was one.
+      if (restoreRealToken()) return location.reload();
       state.token = null;
     }
   }
