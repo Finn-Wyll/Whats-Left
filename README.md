@@ -36,6 +36,8 @@ Settings (environment variables):
 | `DEMO_USERS` | `0` | Seed this many demo people into each new round. Demo people answer randomly and send canned replies. Local testing only. |
 | `DATA_FILE` | `data/db.json` | Where state is saved when there's no database |
 | `DATABASE_URL` | none | A Postgres connection string (Neon, Supabase, or any other). When set, state is saved there instead of the file, and the app won't start if it can't reach the database |
+| `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | generated | Keys for push notifications. Without them the server makes a pair once and keeps it with the rest of the data. Set them only if you want to manage the keys yourself; changing them later means everyone has to turn notifications on again |
+| `VAPID_SUBJECT` | the site's address | A `mailto:` or `https:` address push services can use to contact you about your notifications |
 | `DATABASE_SSL` | `verify` | `no-verify` for Supabase; `off` for a local database without SSL |
 
 ## Deploy for free on Render
@@ -62,6 +64,15 @@ The app creates its own table the first time it starts. Neon's free plan keeps y
 Note that free Supabase projects pause after about a week without activity and have to be restored by hand, which is why Neon is the default here.
 
 **Settings for a test run versus a real round.** The blueprint sets `DEMO_USERS=12` and `ROUND_MINUTES=1440`, so a visitor has people to talk to and a new question every 48 minutes. For a real round with your friends, delete both under the service's **Environment** tab: rounds then last 30 days, with no demo people. Any round already running keeps its length; the change applies to the next round. Without `DATABASE_URL`, the app saves to `data/db.json` instead, which is fine locally.
+
+## Home Screen app and notifications
+
+What's Left can be added to the Home Screen and sends notifications for new messages, each day's question, and the reveal. Each person turns notifications on from their profile.
+
+- **iPhone (iOS 16.4 or later):** open the site in Safari, tap Share, then **Add to Home Screen**. Notifications only work in the Home Screen app, so open it from there and turn them on in your profile. The profile shows these steps to iPhone users who haven't added it yet.
+- **Android:** Chrome allows notifications straight away, and the profile offers an **Add to Home Screen** button when Chrome allows it.
+
+Notifications need HTTPS, which Render provides. They are only sent while the app isn't open on screen, and messages never include the sender's name before the reveal. Demo rounds don't send the daily-question or reveal notifications.
 
 ## How it's built
 

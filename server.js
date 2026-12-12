@@ -8,6 +8,7 @@ const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');
 const crypto = require('crypto');
+const webpush = require('web-push');
 const { createCore } = require('./lib/core');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -19,7 +20,37 @@ const coreOptions = {
   joinDays: Number(process.env.JOIN_DAYS) || undefined,
   demoUsers: Number(process.env.DEMO_USERS) || 0,
   randomId: (n) => crypto.randomBytes(n).toString('base64url'),
+  notify: (user, payload) => sendPush(user, payload),
 };
+
+// ---------- Push notifications ----------
+
+// VAPID keys identify this server to the push services (Apple for iPhone,
+// Google for Android Chrome, Mozilla for Firefox). Set VAPID_PUBLIC_KEY and
+// VAPID_PRIVATE_KEY to choose them; otherwise a pair is made once and kept with
+// the saved state, so devices stay subscribed across restarts and deploys.
+function pushKeys() {
+  const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey } = process.env;
+  if (publicKey && privateKey) return { publicKey, privateKey };
+  return core.setting('vapid', () => webpush.generateVAPIDKeys());
+}
+// Push services want a contact for the sender: VAPID_SUBJECT if set, otherwise
+// this site's own address, as first seen when someone turned notifications on.
+const pushSubject = () => process.env.VAPID_SUBJECT || core.setting('origin') || 'mailto:noreply@localhost';
+
+function sendPush(user, payload) {
+  const { publicKey, privateKey } = pushKeys();
+  const body = JSON.stringify(payload);
+  for (const device of [...user.push]) {
+    webpush
+      .sendNotification(device, body, { TTL: 24 * 60 * 60, urgency: 'high', vapidDetails: { subject: pushSubject(), publicKey, privateKey } })
+      .catch((err) => {
+        // 404 and 410 mean the device unsubscribed or the app was removed.
+        if (err.statusCode === 404 || err.statusCode === 410) core.dropDevice(device.endpoint);
+        else console.error('Push failed:', err.statusCode || err.message);
+      });
+  }
+}
 
 // State lives in Postgres when DATABASE_URL is set (needed on hosts whose
 // disk is wiped on restart, like Render's free plan), otherwise in a JSON file.
@@ -84,9 +115,11 @@ const MIME = {
   '.ttf': 'font/ttf',
   '.svg': 'image/svg+xml',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.png': 'image/png',
 };
 // Text files are gzipped when the browser accepts it (the emoji list shrinks to about a third).
-const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg']);
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg', '.webmanifest']);
 const STATIC_ROOTS = [
   ['/vendor/phosphor-fill/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'fill')],
   ['/vendor/phosphor/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'regular')],
@@ -107,6 +140,8 @@ function serveStatic(req, res, pathname) {
       res.writeHead(200, {
         'Content-Type': MIME[ext] || 'application/octet-stream',
         Vary: 'Accept-Encoding',
+        // The service worker and manifest must update promptly on installed phones.
+        ...(rel === 'sw.js' || ext === '.webmanifest' ? { 'Cache-Control': 'no-cache' } : {}),
         ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
       });
       const stream = fs.createReadStream(file);
@@ -133,6 +168,12 @@ async function handleApi(req, res, url) {
       off();
     });
     return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/push/key') return send(res, 200, { key: pushKeys().publicKey });
+  if (req.method === 'POST' && url.pathname === '/api/push') {
+    const host = req.headers['x-forwarded-host'] || req.headers.host;
+    if (host && !/^(localhost|127\.|\[::1\])/.test(host)) core.setting('origin', () => `https://${host.split(',')[0].trim()}`);
   }
 
   let body = {};

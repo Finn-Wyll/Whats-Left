@@ -555,6 +555,11 @@ async function openApp({ celebrate = false } = {}) {
   tick();
   if (celebrate) showCelebrate();
   else if (!maybeShowReveal()) maybeAskToday();
+  syncPush();
+  if (new URLSearchParams(location.search).has('chat')) {
+    openFromUrl(location.href);
+    history.replaceState(null, '', '/');
+  }
 }
 
 function connect() {
@@ -1556,6 +1561,7 @@ function wireComposer(c) {
       appendMessage(message);
       renderSuggest();
       scheduleRefresh();
+      if (!state.round?.sandbox) maybeOfferPush();
     } catch (err) {
       input.value = text;
       state.quoting = quote;
@@ -2059,6 +2065,7 @@ function openMenu() {
   el.innerHTML = `
     <div class="profile-head">${auraHtml(state.me, 'xl')}<div><div class="muted small">Others see you as</div><h2>${esc(state.me.alias)}</h2></div></div>
     <p class="sub" style="margin:0">${state.me.name ? `Your name, ${esc(state.me.name)}, is hidden from everyone until the round ends, then shown only to people you both wrote to.` : 'Your real name is hidden from everyone until the round ends, then shown only to people you both wrote to.'}</p>
+    <section class="notify" aria-labelledby="notify-title"></section>
     <div class="step-actions">
       <button class="btn btn-ghost btn-md" data-close>Done</button>
       <button class="btn btn-ghost btn-md" data-signout style="color: var(--danger)">${state.round.sandbox ? 'Leave demo' : 'Leave on this device'}</button>
@@ -2068,6 +2075,7 @@ function openMenu() {
     if (state.round.sandbox) return leaveDemo();
     if (confirm('Leave on this device? You will not be able to get back into these chats.')) signOut();
   });
+  renderNotify($('.notify', el));
   openSheet(el, 'Your profile');
 }
 
@@ -2082,6 +2090,153 @@ function restoreRealToken() {
   if (real) localStorage.setItem(TOKEN_KEY, real);
   else localStorage.removeItem(TOKEN_KEY);
   return real;
+}
+
+// ---------- Home Screen app and notifications ----------
+// iPhone: web push works only once the app is added to the Home Screen
+// (iOS 16.4 and later), so iPhone users are shown how to add it first.
+// Android and desktop browsers can subscribe straight away, and Chrome offers
+// its own install prompt, which we keep for an "Add to Home Screen" button.
+
+const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const PUSH_KEY_KEY = 'whatsleft.pushKey';
+const PUSH_ASKED_KEY = 'whatsleft.pushAsked';
+
+const swReady = 'serviceWorker' in navigator ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null) : Promise.resolve(null);
+// A tapped notification, while the app is already open, arrives here.
+navigator.serviceWorker?.addEventListener('message', (e) => {
+  if (e.data?.type === 'open') openFromUrl(e.data.url);
+});
+
+let installPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e;
+  const box = $('.notify');
+  if (box) renderNotify(box);
+});
+window.addEventListener('appinstalled', () => (installPrompt = null));
+
+function urlKey(base64) {
+  const raw = atob((base64 + '='.repeat((4 - (base64.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+async function pushSubscription() {
+  const reg = await swReady;
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+// Subscribe this device (asking permission first) and save it for this person.
+// Call it straight from a tap: browsers only show the permission prompt then.
+async function enablePush() {
+  if (!pushSupported()) return false;
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') return false;
+  return savePushSubscription();
+}
+async function savePushSubscription() {
+  const reg = await swReady;
+  if (!reg) return false;
+  const { key } = await api('/api/push/key');
+  let sub = await reg.pushManager.getSubscription();
+  // A subscription made with an older server key can't receive anything now.
+  if (sub && localStorage.getItem(PUSH_KEY_KEY) !== key) {
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlKey(key) });
+  localStorage.setItem(PUSH_KEY_KEY, key);
+  await api('/api/push', { method: 'POST', body: { subscription: sub.toJSON() } });
+  return true;
+}
+async function disablePush() {
+  const sub = await pushSubscription();
+  if (!sub) return;
+  await api('/api/push/remove', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
+  await sub.unsubscribe().catch(() => {});
+}
+// On every open: make sure this device belongs to whoever is signed in here
+// (after leaving the demo, say), and renew a subscription the browser dropped.
+async function syncPush() {
+  if (!pushSupported() || Notification.permission !== 'granted') return;
+  try {
+    await savePushSubscription();
+  } catch {}
+}
+
+// The notifications part of the profile sheet.
+async function renderNotify(box) {
+  const canPush = pushSupported() && (!isIOS || isStandalone());
+  const title = '<h3 id="notify-title"><i class="ph ph-bell" aria-hidden="true"></i>Notifications</h3>';
+  if (isIOS && !isStandalone()) {
+    box.innerHTML = `${title}
+      <p class="notify-sub">On iPhone, notifications work once What's Left is on your Home Screen.</p>
+      <ol class="notify-steps">
+        <li>Tap <span class="kbd"><i class="ph ph-export" aria-hidden="true"></i> Share</span> in Safari's toolbar.</li>
+        <li>Choose <strong>Add to Home Screen</strong>.</li>
+        <li>Open What's Left from your Home Screen and turn notifications on here.</li>
+      </ol>`;
+    return;
+  }
+  if (!canPush) {
+    box.innerHTML = `${title}<p class="notify-sub">This browser can't show notifications. Try Chrome on Android, or Safari on iPhone.</p>`;
+    return;
+  }
+  const blocked = Notification.permission === 'denied';
+  const on = !blocked && Notification.permission === 'granted' && !!(await pushSubscription());
+  box.innerHTML = `${title}
+    <div class="notify-row">
+      <p class="notify-sub" id="notify-desc">${blocked ? `Notifications are blocked for What's Left. Allow them in your ${isIOS ? 'iPhone Settings, under Notifications' : 'browser or phone settings'}, then come back.` : 'New messages, each day’s question, and the reveal.'}</p>
+      <button class="switch" role="switch" aria-checked="${on}" aria-labelledby="notify-title" aria-describedby="notify-desc" ${blocked ? 'disabled' : ''}></button>
+    </div>
+    ${installPrompt && !isStandalone() ? '<button class="btn btn-ghost btn-md btn-block" data-install><i class="ph ph-device-mobile" aria-hidden="true"></i>Add to Home Screen</button>' : ''}`;
+  const sw = $('.switch', box);
+  sw.addEventListener('click', async () => {
+    const turnOn = sw.getAttribute('aria-checked') !== 'true';
+    sw.setAttribute('aria-checked', String(turnOn));
+    sw.disabled = true;
+    try {
+      if (turnOn) {
+        localStorage.setItem(PUSH_ASKED_KEY, '1');
+        if (!(await enablePush())) throw new Error(Notification.permission === 'denied' ? 'Notifications are blocked. You can allow them in settings.' : 'Notifications are still off.');
+        toast('Notifications are on');
+      } else {
+        await disablePush();
+        toast('Notifications are off');
+      }
+    } catch (err) {
+      toast(err.message || 'That did not work. Try again.');
+    }
+    renderNotify(box);
+  });
+  $('[data-install]', box)?.addEventListener('click', async () => {
+    const prompt = installPrompt;
+    installPrompt = null;
+    await prompt?.prompt();
+    renderNotify(box);
+  });
+}
+
+// After your first message, offer notifications once: that's when a reply is worth hearing about.
+function maybeOfferPush() {
+  if (localStorage.getItem(PUSH_ASKED_KEY)) return;
+  if (isIOS && !isStandalone()) {
+    localStorage.setItem(PUSH_ASKED_KEY, '1');
+    return toast('Want to know when they reply? Add the app to your Home Screen.', { name: 'menu', label: 'How' });
+  }
+  if (!pushSupported() || Notification.permission !== 'default') return;
+  localStorage.setItem(PUSH_ASKED_KEY, '1');
+  toast('Get a notification when they reply?', { name: 'push-on', label: 'Turn on' });
+}
+
+// Opening the app from a notification: go to that chat.
+function openFromUrl(href) {
+  const id = new URL(href, location.origin).searchParams.get('chat');
+  if (!id || $('#app').hidden || !state.me) return;
+  if (state.contacts?.some((c) => c.id === id)) openChat(id);
 }
 
 // ---------- Demo ----------
@@ -2255,6 +2410,11 @@ document.addEventListener('click', (e) => {
       return toggleKeep(e.target.closest('[data-keep]').dataset.keep);
     case 'catch-up':
       return openNewQuestions(missedQuestions(), 'Earlier questions', openQuestionsSheet);
+    case 'push-on':
+      enablePush()
+        .then((ok) => toast(ok ? 'Notifications are on' : 'Notifications are still off. You can turn them on in your profile.'))
+        .catch(() => toast('That did not work. Try again from your profile.'));
+      return;
     case 'menu':
       return openMenu();
     case 'profile': {
@@ -2297,6 +2457,18 @@ document.addEventListener('keydown', (e) => {
 
 window.addEventListener('pageshow', () => {
   if (!$('#app').hidden && state.token) scheduleRefresh();
+});
+// The live connection is open only while the app is on screen: in the
+// background, new messages come as notifications instead.
+document.addEventListener('visibilitychange', () => {
+  if ($('#app').hidden || !state.token) return;
+  if (document.hidden) {
+    events?.close();
+    events = null;
+  } else {
+    connect();
+    scheduleRefresh();
+  }
 });
 
 // ---------- Boot ----------
