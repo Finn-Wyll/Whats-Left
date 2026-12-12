@@ -281,7 +281,8 @@ p { text-wrap: pretty; }
 .msg.armed::before { transform: scale(1); background: var(--accent); color: var(--accent-ink); }
 
 .reply-ref {
-  display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  display: block; width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden;
+  text-align: left; font: inherit; color: inherit; cursor: pointer;
   border: 0; border-radius: 12px; padding: 0.4rem 0.6rem; margin: 0 0 0.4rem;
   background: rgb(28 26 28 / 0.06); border-left: 3px solid var(--accent);
   font-size: 0.8125rem; line-height: 1.35;
@@ -292,7 +293,16 @@ p { text-wrap: pretty; }
   .bubble.me .reply-ref { background: rgb(0 0 0 / 0.12); border-left-color: var(--accent-ink); }
 }
 .reply-ref .who { display: block; font-weight: 700; }
-.reply-ref .snip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; opacity: 0.85; white-space: normal; }
+.reply-ref .who { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.reply-ref .snip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; opacity: 0.85; white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+/* A quoted strip needs room to read, so short replies ("k", one emoji) and short
+   quotes don't squeeze it. The minimum sits on the row, which is sized against
+   the chat, so it shrinks on narrow phones instead of pushing past the margin. */
+.msg.has-reply, .msg.has-quote { min-width: min(16rem, 85%); }
+.msg.has-reply .bwrap, .msg.has-quote .bwrap { flex: 1 1 auto; }
+.msg.has-reply .bubble, .msg.has-quote .bubble { justify-self: stretch; }
+.bubble.has-reply { overflow: hidden; }
+.bubble .big-emoji { display: block; font-size: 2.1rem; line-height: 1.15; padding-top: 0.1rem; }
 .reply-ref .redact, .quoting .redact { width: 2.4em; height: 0.85em; }
 
 .bubble.jumbo { background: none; box-shadow: none; font-size: 2.6rem; line-height: 1.15; padding: 0 0.15rem; }

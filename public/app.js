@@ -1062,11 +1062,15 @@ function bubbleHtml(m) {
   const reply = m.replyTo
     ? `<button type="button" class="reply-ref" data-jump="${esc(m.replyTo.id)}" aria-label="Replying to ${esc(senderName(m.replyTo.from))}. Show original message"><span class="who">${esc(senderName(m.replyTo.from))}</span><span class="snip">${partsHtml(m.replyTo.parts)}</span></button>`
     : '';
-  const jumbo = !quote && !reply && isJumbo(m.parts) ? ' jumbo' : '';
+  const emojiOnly = isJumbo(m.parts);
+  const jumbo = !quote && !reply && emojiOnly ? ' jumbo' : '';
+  // Replies carry the strip, so keep the bubble but still show a lone emoji large.
+  const body = (quote || reply) && emojiOnly ? `<span class="big-emoji">${partsHtml(m.parts)}</span>` : partsHtml(m.parts);
+  const kind = reply ? ' has-reply' : quote ? ' has-quote' : '';
   const reacted = m.reactions?.length ? ' has-react' : '';
-  return `<div class="msg ${m.from}${reacted}" data-msg="${esc(m.id)}">
+  return `<div class="msg ${m.from}${reacted}${kind}" data-msg="${esc(m.id)}">
     <div class="bwrap">
-      <div class="bubble ${m.from}${jumbo}" title="${esc(timeFmt.format(m.at))}">${reply}${quote}${partsHtml(m.parts)}</div>
+      <div class="bubble ${m.from}${jumbo}${kind}" title="${esc(timeFmt.format(m.at))}">${reply}${quote}${body}</div>
       ${reactionsHtml(m)}
     </div>
     <div class="msg-actions">
