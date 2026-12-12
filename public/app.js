@@ -1267,6 +1267,30 @@ function renderEmojiPanel() {
       ${recent.length ? `<button type="button" data-cat-jump="recent" aria-label="Frequently used"><i class="ph ph-clock" aria-hidden="true"></i></button>` : ''}
       ${cats.map((c) => `<button type="button" data-cat-jump="${c.id}" aria-label="${esc(c.name)}"><i class="ph ph-${c.icon}" aria-hidden="true"></i></button>`).join('')}
     </nav>` : ''}`;
+  panel.dataset.built = emojiData ? String(skinTone()) : '';
+  panel.dataset.recent = recent.join(' ');
+  wireEmojiPanel(panel);
+}
+
+// Reopening: clear the search, update Frequently Used, back to the top.
+function refreshEmojiPanel(panel) {
+  const q = $('#emoji-q', panel);
+  if (q.value) {
+    q.value = '';
+    q.dispatchEvent(new Event('input'));
+  }
+  $('#emoji-scroll', panel).scrollTop = 0;
+  const recent = recentEmoji();
+  const all = $('#emoji-all', panel);
+  // Unchanged recents: touch nothing, so the grid below keeps its layout.
+  if (panel.dataset.recent === recent.join(' ')) return;
+  panel.dataset.recent = recent.join(' ');
+  all.querySelector('[data-cat="recent"]')?.remove();
+  panel.querySelector('[data-cat-jump="recent"]')?.remove();
+  if (recent.length) {
+    all.insertAdjacentHTML('afterbegin', `<section class="emoji-section" data-cat="recent" aria-label="Frequently used"><h4 class="emoji-label">Frequently Used</h4><div class="emoji-grid">${recent.map((e) => emojiButton(e, nameOf(e))).join('')}</div></section>`);
+    panel.querySelector('.emoji-cats')?.insertAdjacentHTML('afterbegin', `<button type="button" data-cat-jump="recent" aria-label="Frequently used"><i class="ph ph-clock" aria-hidden="true"></i></button>`);
+  }
   wireEmojiPanel(panel);
 }
 
@@ -1328,7 +1352,13 @@ function wireEmojiPanel(panel) {
       cats.forEach((b) => b.setAttribute('aria-current', String(b === jump)));
       clearTimeout(jumping);
       jumping = setTimeout(() => (jumping = null), 1500);
-      scroll.addEventListener('scrollend', () => { clearTimeout(jumping); jumping = null; }, { once: true, signal });
+      // Sections not yet drawn use estimated heights, so land exactly once the scroll ends.
+      scroll.addEventListener('scrollend', () => {
+        clearTimeout(jumping);
+        jumping = null;
+        const top = sec.offsetTop - all.offsetTop;
+        if (Math.abs(scroll.scrollTop - top) > 2) scroll.scrollTo({ top, behavior: 'auto' });
+      }, { once: true, signal });
       scroll.scrollTo({ top: sec.offsetTop - all.offsetTop, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
       return;
     }
@@ -1364,7 +1394,9 @@ function toggleEmoji(open) {
   if (open) {
     // First open: show a few while the full list loads, then swap it in.
     if (!emojiData) loadEmoji().then(() => !panel.hidden && renderEmojiPanel());
-    renderEmojiPanel();
+    // Build the full grid once; later opens only refresh Frequently Used, so it opens instantly.
+    if (emojiData && panel.dataset.built === String(skinTone())) refreshEmojiPanel(panel);
+    else renderEmojiPanel();
   }
   panel.hidden = !open;
   btn?.setAttribute('aria-expanded', String(open));
@@ -1649,23 +1681,53 @@ function openSheet(content, label, onClose, { title = '' } = {}) {
 function initSheetDrag() {
   const sheet = $('#sheet');
   let drag = null;
+  let swallowClick = false;
   sheet.addEventListener('pointerdown', (e) => {
-    if (!e.target.closest('.sheet-bar') || e.target.closest('button') || e.button > 0) return;
-    drag = { y0: e.clientY, h: sheet.offsetHeight, history: [[e.timeStamp, e.clientY]], id: e.pointerId };
-    sheet.setPointerCapture(e.pointerId);
-    sheetY.stop();
+    if (e.button > 0 || e.target.closest('input, textarea, .sheet-x')) return;
+    const onBar = !!e.target.closest('.sheet-bar');
+    // From the content: only by touch, only when already at the top, and only once it's clearly a pull down.
+    if (!onBar && (e.pointerType === 'mouse' || sheet.scrollTop > 0)) return;
+    drag = { y0: e.clientY, x0: e.clientX, h: sheet.offsetHeight, history: [[e.timeStamp, e.clientY]], id: e.pointerId, active: onBar && !e.target.closest('button') };
+    if (drag.active) {
+      sheet.setPointerCapture(e.pointerId);
+      sheet.classList.add('dragging');
+      sheetY.stop();
+    }
   });
   sheet.addEventListener('pointermove', (e) => {
     if (!drag || e.pointerId !== drag.id) return;
     const dy = e.clientY - drag.y0;
-    const px = dy < 0 ? rubberband(dy, drag.h) : dy;
+    if (!drag.active) {
+      if (sheet.scrollTop > 0 || dy < -6 || Math.abs(e.clientX - drag.x0) > Math.abs(dy)) return (drag = null);
+      if (dy < 10) return;
+      drag.active = true;
+      drag.y0 = e.clientY;
+      swallowClick = true;
+      sheet.classList.add('dragging');
+      try {
+        sheet.setPointerCapture(e.pointerId);
+      } catch {}
+      sheetY.stop();
+    }
+    const d = e.clientY - drag.y0;
+    const px = d < 0 ? rubberband(d, drag.h) : d;
     sheetY.value = px / drag.h;
     sheetY.onUpdate(sheetY.value);
     drag.history.push([e.timeStamp, e.clientY]);
     if (drag.history.length > 5) drag.history.shift();
   });
+  // A pull that became a drag shouldn't also reply to the answer it started on.
+  sheet.addEventListener('click', (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
   const end = (e) => {
     if (!drag || e.pointerId !== drag.id) return;
+    if (!drag.active) return (drag = null);
+    sheet.classList.remove('dragging');
+    setTimeout(() => (swallowClick = false), 0);
     const [[t0, y0]] = drag.history;
     const [t1, y1] = drag.history[drag.history.length - 1];
     const v = t1 > t0 ? ((y1 - y0) / (t1 - t0)) * 1000 : 0; // px/s
@@ -1697,7 +1759,7 @@ function closeSheet() {
 }
 
 // A profile reads like a few different things, not one list of identical cards:
-// their headline answer, what you share, where they sit on each scale, the
+// their headline answer, what you share, where they lean on each scale, the
 // options they picked from, and a timeline of the daily questions.
 function openProfileOf(c) {
   const live = !state.round.over;
@@ -1707,7 +1769,8 @@ function openProfileOf(c) {
   const hero = signup.find((p) => p.q.id === 'intent') || signup[0];
   const rest = signup.filter((p) => p !== hero);
   const shared = rest.filter((p) => p.same);
-  const other = rest.filter((p) => !p.same);
+  const scales = rest.filter((p) => !p.same && p.q.type === 'scale');
+  const choices = rest.filter((p) => !p.same && p.q.type !== 'scale');
   const why = c.why || [];
   const watch = c.watch || [];
   const name = c.identity ? c.identity.name : c.alias;
@@ -1718,10 +1781,16 @@ function openProfileOf(c) {
     live
       ? `<button type="button" class="${cls}" data-quote="${p.q.id}" aria-label="Reply to ${esc(name)}: ${esc(p.q.prompt)} ${esc(p.label)}">${inner}<span class="reply" aria-hidden="true"><i class="ph ph-arrow-bend-up-left"></i></span></button>`
       : `<div class="${cls}">${inner}</div>`;
-  const sameTag = '<span class="same"><i class="ph-fill ph-heart" aria-hidden="true"></i> You said this too</span>';
 
   const heroHtml = hero
-    ? answer(hero, 'ans ans-hero', `<span class="q">${esc(hero.q.prompt)}</span><span class="a">${esc(hero.label)}</span>${hero.same ? sameTag : ''}`)
+    ? answer(hero, 'ans ans-hero', `<span class="q">${esc(hero.q.prompt)}</span><span class="a">${esc(hero.label)}</span>${hero.same ? '<span class="same"><i class="ph-fill ph-heart" aria-hidden="true"></i> You said this too</span>' : ''}`)
+    : '';
+
+  const reasonsHtml = why.length || watch.length
+    ? `<div class="reasons">
+        ${why.length ? `<ul aria-label="Why you matched">${why.map((t) => `<li><i class="ph-fill ph-check-circle" aria-hidden="true"></i>${esc(t)}</li>`).join('')}</ul>` : ''}
+        ${watch.length ? `<h3 class="ans-head">Worth talking about</h3><ul aria-label="Worth talking about">${watch.map((t) => `<li class="talk"><i class="ph ph-chat-circle-dots" aria-hidden="true"></i>${esc(t)}</li>`).join('')}</ul>` : ''}
+      </div>`
     : '';
 
   const sharedHtml = shared.length
@@ -1731,24 +1800,30 @@ function openProfileOf(c) {
       </section>`
     : '';
 
-  const scaleHtml = (p) => {
+  // Scales: no repeated headline, the track and the end they lean to say it.
+  const scaleRow = (p) => {
     const theirs = c.answers[p.q.id];
     const you = mine(p);
     const at = (v) => `${(v / 4) * 100}%`;
-    return answer(p, 'ans ans-scale', `<span class="q">${esc(p.q.prompt)}</span>
-      <span class="a">${esc(p.label)}</span>
+    const both = you === theirs;
+    const lean = theirs <= 1 ? 'low' : theirs >= 3 ? 'high' : 'mid';
+    return answer(p, `ans ans-scale lean-${lean}`, `<span class="q">${esc(p.q.prompt)}</span>
       <span class="track" role="img" aria-label="${esc(name)}: ${esc(p.label)}${you !== undefined ? `. You: ${esc(answerLabel(p.q, you))}` : ''}">
-        ${you !== undefined ? `<span class="dot you" style="left:${at(you)}"><span>You</span></span>` : ''}
-        <span class="dot them" style="left:${at(theirs)}"></span>
+        ${you !== undefined && !both ? `<span class="dot you" style="left:${at(you)}"><span>You</span></span>` : ''}
+        <span class="dot them" style="left:${at(theirs)}"><span>${both ? 'You both' : esc(name)}</span></span>
       </span>
       <span class="ends" aria-hidden="true"><span>${esc(p.q.low)}</span><span>${esc(p.q.high)}</span></span>`);
   };
+  const scalesHtml = scales.length
+    ? `<section class="ans-scales" aria-label="How ${esc(name)} leans"><h3 class="ans-head">How ${esc(name)} leans</h3>${scales.map(scaleRow).join('')}</section>`
+    : '';
+
   const choiceHtml = (p) => {
     const theirs = c.answers[p.q.id];
     const you = mine(p);
     return answer(p, 'ans ans-choice', `<span class="q">${esc(p.q.prompt)}</span>
       <span class="opts">${p.q.options
-        .map((o, i) => `<span class="opt${i === theirs ? ' theirs' : ''}"${i === theirs ? ` aria-label="${esc(name)}: ${esc(o)}"` : ''}>${esc(o)}${i === you && i !== theirs ? '<small>You</small>' : ''}</span>`)
+        .map((o, i) => `<span class="opt${i === theirs ? ' theirs' : ''}">${i === theirs ? '<i class="ph ph-check" aria-hidden="true"></i>' : ''}${esc(o)}${i === you && i !== theirs ? '<small>You</small>' : ''}</span>`)
         .join('')}</span>`);
   };
 
@@ -1766,14 +1841,19 @@ function openProfileOf(c) {
   el.innerHTML = `
     <div class="profile-head">${auraHtml(c, 'xl')}<div class="min-w-0">
       <h2>${esc(name)}</h2>
-      <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% compatible. Not their real name: that comes at the reveal`}</div>
+      <div class="profile-meta">${
+        c.identity
+          ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}`
+          : `<span class="score tabular">${c.score}% match</span><span><i class="ph ph-lock-simple" aria-hidden="true"></i> Real name at the reveal</span>`
+      }</div>
     </div></div>
-    ${why.length || watch.length ? `<div class="common">${why.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}${watch.map((t) => `<span class="chip chip-quiet"><i class="ph ph-chat-circle-dots" aria-hidden="true"></i> ${esc(t)}</span>`).join('')}</div>` : ''}
+    ${reasonsHtml}
     ${heroHtml}
+    ${live && all.length ? '<p class="profile-hint"><i class="ph ph-arrow-bend-up-left" aria-hidden="true"></i> Tap any answer to reply to it</p>' : ''}
     ${sharedHtml}
-    ${other.length ? `<section class="ans-more" aria-label="More about ${esc(name)}"><h3 class="ans-head">More about ${esc(name)}</h3>${other.map((p) => (p.q.type === 'scale' ? scaleHtml(p) : choiceHtml(p))).join('')}</section>` : ''}
+    ${scalesHtml}
+    ${choices.length ? `<div class="ans-choices">${choices.map(choiceHtml).join('')}</div>` : ''}
     ${dailyHtml}
-    ${live ? '<p class="profile-hint muted">Tap an answer to reply to it.</p>' : ''}
     ${keepButtonHtml(c, 'md btn-block')}`;
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-keep]')) closeSheet();
@@ -1783,6 +1863,8 @@ function openProfileOf(c) {
     setQuoting(p.dataset.quote);
   });
   openSheet(el, `Answers from ${c.alias}`, null, { title: `${auraHtml(c)}<span>${esc(name)}</span>` });
+  // Settle in top to bottom as the sheet rises, so the eye follows the order.
+  [...el.children].slice(0, 6).forEach((child, i) => enter(child, { y: 14, response: 0.5, delay: 60 + i * 45 }));
   // Show the name in the bar once the big heading has scrolled under it.
   const sheet = $('#sheet');
   const bar = $('.sheet-bar', sheet);
