@@ -939,3 +939,17 @@ button.prompt .reply {
 .switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .switch, .switch::after { transition: none; } }
 @media (prefers-contrast: more) { .switch { box-shadow: inset 0 0 0 1.5px var(--text); } }
+
+/* Asking for notifications */
+.ask-push { gap: 0.9rem; }
+.ask-icon {
+  display: grid; place-items: center; width: 3.25rem; height: 3.25rem; border-radius: 16px;
+  background: var(--surface-2); color: var(--text); font-size: 1.6rem;
+}
+.ask-push .sub { margin: 0; }
+.ask-push .notify-steps { font-size: 0.9375rem; }
+.ask-actions { display: grid; gap: 0.5rem; margin-top: 0.35rem; }
+.handoff-code { letter-spacing: 0.06em; white-space: nowrap; }
+.code-input { font-size: 1.25rem; letter-spacing: 0.12em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+.code-input::placeholder { letter-spacing: 0.12em; }
+.code-form { margin-top: 0.4rem; }

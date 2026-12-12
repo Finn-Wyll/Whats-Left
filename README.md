@@ -67,9 +67,9 @@ Note that free Supabase projects pause after about a week without activity and h
 
 ## Home Screen app and notifications
 
-What's Left can be added to the Home Screen and sends notifications for new messages, each day's question, and the reveal. Each person turns notifications on from their profile.
+What's Left can be added to the Home Screen and sends notifications for new messages, each day's question, and the reveal. The app asks right after someone joins. If they choose **Not now**, it asks again 2, 5 and 10 days later, then stops. They can always turn notifications on or off in their profile.
 
-- **iPhone (iOS 16.4 or later):** open the site in Safari, tap Share, then **Add to Home Screen**. Notifications only work in the Home Screen app, so open it from there and turn them on in your profile. The profile shows these steps to iPhone users who haven't added it yet.
+- **iPhone (iOS 16.4 or later):** open the site in Safari, tap Share, then **Add to Home Screen**. Notifications only work in the Home Screen app, so open it from there and turn them on in your profile. The profile shows these steps to iPhone users who haven't added it yet. The Home Screen app has its own storage, separate from Safari's, so Safari passes it a one-time sign-in code (valid for a week) and the app opens already signed in. If it doesn't, the app offers **I have a code**, and the code is shown in the profile in Safari.
 - **Android:** Chrome allows notifications straight away, and the profile offers an **Add to Home Screen** button when Chrome allows it.
 
 Notifications need HTTPS, which Render provides. They are only sent while the app isn't open on screen, and messages never include the sender's name before the reveal. Demo rounds don't send the daily-question or reveal notifications.

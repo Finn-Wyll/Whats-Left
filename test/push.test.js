@@ -73,3 +73,28 @@ test('a device belongs to one person at a time, and can be removed', async () =>
   await call('POST', `/api/thread/${b.me.id}`, a.token, { text: 'three' });
   assert.strictEqual(sent.length, 1);
 });
+
+test('a one-time code signs the same person in on another app, once', async () => {
+  const { call } = setup();
+  const { a } = await pair(call);
+  assert.strictEqual((await call('POST', '/api/handoff', null, {})).status, 401);
+  const { code } = (await call('POST', '/api/handoff', a.token, {})).body;
+  assert.match(code, /^[A-HJKMNP-Z2-9]{8}$/);
+  const typed = `${code.slice(0, 4).toLowerCase()}-${code.slice(4)}`;
+  const claimed = await call('POST', '/api/handoff/claim', null, { code: typed });
+  assert.strictEqual(claimed.status, 200);
+  assert.strictEqual(claimed.body.token, a.token);
+  assert.strictEqual(claimed.body.me.id, a.me.id);
+  assert.strictEqual((await call('POST', '/api/handoff/claim', null, { code })).status, 400, 'a code works only once');
+  for (const bad of [undefined, '', 'nope', 42]) assert.strictEqual((await call('POST', '/api/handoff/claim', null, { code: bad })).status, 400);
+});
+
+test('codes run out after a week', async () => {
+  let t = Date.now();
+  const core = createCore({ randomId, clock: () => t });
+  const call = (method, path, token, body) => core.handle({ method, path, token, body });
+  const { a } = await pair(call);
+  const { code } = (await call('POST', '/api/handoff', a.token, {})).body;
+  t += 8 * 24 * 60 * 60 * 1000;
+  assert.strictEqual((await call('POST', '/api/handoff/claim', null, { code })).status, 400);
+});

@@ -307,6 +307,11 @@ function initLanding() {
     .catch(() => {});
 
   if (state.token) $('[data-action="resume"]').hidden = false;
+  // Signed out in the iPhone Home Screen app: offer to sign in with a code from Safari.
+  if (!state.token && isIOS && isStandalone()) {
+    $('[data-action="have-code"]').hidden = false;
+    $('[data-action="demo"]').hidden = true;
+  }
 }
 
 // ---------- Question steps (shared by onboarding and the new-questions sheet) ----------
@@ -553,9 +558,15 @@ async function openApp({ celebrate = false } = {}) {
   clearInterval(ticker);
   ticker = setInterval(tick, 1000);
   tick();
-  if (celebrate) showCelebrate();
-  else if (!maybeShowReveal()) maybeAskToday();
+  if (celebrate) showCelebrate(() => setTimeout(maybeAskPush, 250));
+  else if (!maybeShowReveal()) {
+    // The very first ask on this device comes before today's question: it's
+    // what makes the rest of the round reach them.
+    if (pushAskState().n === 0 && pushAskDue()) maybeAskPush();
+    else if (!maybeAskToday()) maybeAskPush();
+  }
   syncPush();
+  prepareHandoff();
   if (new URLSearchParams(location.search).has('chat')) {
     openFromUrl(location.href);
     history.replaceState(null, '', '/');
@@ -787,12 +798,13 @@ function openQuestionsSheet() {
 // Once a day, when the app opens and today's question is unanswered, ask it.
 function maybeAskToday() {
   const q = todayQuestion();
-  if (!q || state.round.over || state.me.answers[q.id] !== undefined) return;
+  if (!q || state.round.over || state.me.answers[q.id] !== undefined) return false;
   const key = `whatsleft.asked.${state.me.id}`;
   const stamp = `${state.round.startsAt}:${state.round.today}`;
-  if (localStorage.getItem(key) === stamp) return;
+  if (localStorage.getItem(key) === stamp) return false;
   localStorage.setItem(key, stamp);
   openNewQuestions([q], 'Today’s question', openQuestionsSheet);
+  return true;
 }
 
 // In a chat, a suggestion above the composer (like a conversation starter):
@@ -2018,7 +2030,7 @@ function popIn(els, delay = 250, gap = 90) {
   });
 }
 
-function showCelebrate() {
+function showCelebrate(onClose) {
   const five = state.contacts.filter((c) => c.rank).sort((a, b) => a.rank - b.rank);
   const el = document.createElement('div');
   el.className = 'step';
@@ -2033,7 +2045,7 @@ function showCelebrate() {
     closeSheet();
     if (five.length && !isNarrow()) openChat(five[0].id);
   });
-  openSheet(el, 'Your matches');
+  openSheet(el, 'Your matches', onClose);
   popIn([...el.querySelectorAll('.celebrate .aura')], 200, 110);
 }
 
@@ -2102,7 +2114,12 @@ const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent) || (navigator.platform 
 const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const PUSH_KEY_KEY = 'whatsleft.pushKey';
-const PUSH_ASKED_KEY = 'whatsleft.pushAsked';
+// Set while this person wants notifications on this device (cleared when they switch them off).
+const PUSH_ON_KEY = 'whatsleft.pushOn';
+// How often we've asked: { n, at }. We ask after sign-up, then now and then
+// (2, 5 and 10 days later) while they haven't decided, and then stop.
+const PUSH_ASK_KEY = 'whatsleft.pushAsk';
+const ASK_GAP_DAYS = [0, 2, 5, 10];
 
 const swReady = 'serviceWorker' in navigator ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null) : Promise.resolve(null);
 // A tapped notification, while the app is already open, arrives here.
@@ -2135,7 +2152,9 @@ async function enablePush() {
   if (!pushSupported()) return false;
   const permission = await Notification.requestPermission();
   if (permission !== 'granted') return false;
-  return savePushSubscription();
+  await savePushSubscription();
+  localStorage.setItem(PUSH_ON_KEY, '1');
+  return true;
 }
 async function savePushSubscription() {
   const reg = await swReady;
@@ -2153,6 +2172,7 @@ async function savePushSubscription() {
   return true;
 }
 async function disablePush() {
+  localStorage.removeItem(PUSH_ON_KEY);
   const sub = await pushSubscription();
   if (!sub) return;
   await api('/api/push/remove', { method: 'POST', body: { endpoint: sub.endpoint } }).catch(() => {});
@@ -2162,9 +2182,79 @@ async function disablePush() {
 // (after leaving the demo, say), and renew a subscription the browser dropped.
 async function syncPush() {
   if (!pushSupported() || Notification.permission !== 'granted') return;
+  // Someone who switched notifications off stays off, even though the browser still allows them.
+  if (!localStorage.getItem(PUSH_ON_KEY) && !(await pushSubscription())) return;
   try {
     await savePushSubscription();
   } catch {}
+}
+
+// An iPhone Home Screen app has its own storage, apart from Safari's, so it
+// would open signed out. Safari gets a one-time code and puts it in the
+// manifest's start address, so the Home Screen app opens signed in. The code
+// is also shown, to type in if it doesn't.
+let handoffCode = null;
+async function prepareHandoff() {
+  if (!isIOS || isStandalone() || state.round?.sandbox || handoffCode) return;
+  try {
+    ({ code: handoffCode } = await api('/api/handoff', { method: 'POST', body: {} }));
+  } catch {
+    return;
+  }
+  const link = document.querySelector('link[rel="manifest"]');
+  if (link) link.href = `/manifest.webmanifest?handoff=${handoffCode}`;
+  const shown = $('.handoff-code');
+  if (shown) shown.textContent = codeText(handoffCode);
+}
+const codeText = (c) => (c ? `${c.slice(0, 4)}-${c.slice(4)}` : '');
+
+function iosStepsHtml(last = 'Open What’s Left from your Home Screen and turn notifications on.') {
+  return `<ol class="notify-steps">
+    <li>Tap <span class="kbd"><i class="ph ph-export" aria-hidden="true"></i> Share</span> in Safari’s toolbar.</li>
+    <li>Choose <strong>Add to Home Screen</strong>.</li>
+    <li>${last}</li>
+  </ol>
+  <p class="notify-sub">If the app asks for a code, enter <strong class="handoff-code tabular">${codeText(handoffCode) || '…'}</strong></p>`;
+}
+
+async function claimCode(code) {
+  const data = await api('/api/handoff/claim', { method: 'POST', body: { code } });
+  state.token = data.token;
+  localStorage.setItem(TOKEN_KEY, data.token);
+  applyMe(data);
+  return data;
+}
+
+// Signing in on the Home Screen app with a code from Safari, if the app opened signed out.
+function openCodeSheet() {
+  const el = document.createElement('div');
+  el.className = 'step';
+  el.innerHTML = `
+    <h2>Pick up where you left off</h2>
+    <p class="sub">In Safari, open What’s Left and tap your profile. Your code is under Notifications.</p>
+    <form class="field code-form" novalidate>
+      <label for="handoff-input">Code</label>
+      <input id="handoff-input" class="input code-input" name="code" autocomplete="one-time-code" autocapitalize="characters" autocorrect="off" spellcheck="false" maxlength="12" placeholder="ABCD-2345" aria-describedby="handoff-error" />
+      <p class="error" id="handoff-error" role="alert"></p>
+      <button class="btn btn-primary btn-lg btn-block" type="submit">Continue</button>
+    </form>`;
+  const form = $('form', el);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button[type="submit"]', form);
+    btn.disabled = true;
+    $('.error', el).textContent = '';
+    try {
+      await claimCode($('#handoff-input', el).value);
+      closeSheet();
+      openApp();
+    } catch (err) {
+      $('.error', el).textContent = err.message;
+      btn.disabled = false;
+      $('#handoff-input', el).focus();
+    }
+  });
+  openSheet(el, 'Sign in with a code');
 }
 
 // The notifications part of the profile sheet.
@@ -2174,11 +2264,8 @@ async function renderNotify(box) {
   if (isIOS && !isStandalone()) {
     box.innerHTML = `${title}
       <p class="notify-sub">On iPhone, notifications work once What's Left is on your Home Screen.</p>
-      <ol class="notify-steps">
-        <li>Tap <span class="kbd"><i class="ph ph-export" aria-hidden="true"></i> Share</span> in Safari's toolbar.</li>
-        <li>Choose <strong>Add to Home Screen</strong>.</li>
-        <li>Open What's Left from your Home Screen and turn notifications on here.</li>
-      </ol>`;
+      ${iosStepsHtml('Open What’s Left from your Home Screen and turn notifications on here.')}`;
+    prepareHandoff();
     return;
   }
   if (!canPush) {
@@ -2200,7 +2287,6 @@ async function renderNotify(box) {
     sw.disabled = true;
     try {
       if (turnOn) {
-        localStorage.setItem(PUSH_ASKED_KEY, '1');
         if (!(await enablePush())) throw new Error(Notification.permission === 'denied' ? 'Notifications are blocked. You can allow them in settings.' : 'Notifications are still off.');
         toast('Notifications are on');
       } else {
@@ -2220,16 +2306,64 @@ async function renderNotify(box) {
   });
 }
 
-// After your first message, offer notifications once: that's when a reply is worth hearing about.
-function maybeOfferPush() {
-  if (localStorage.getItem(PUSH_ASKED_KEY)) return;
-  if (isIOS && !isStandalone()) {
-    localStorage.setItem(PUSH_ASKED_KEY, '1');
-    return toast('Want to know when they reply? Add the app to your Home Screen.', { name: 'menu', label: 'How' });
+// Asking: right after sign-up, then now and then until they decide.
+function pushAskState() {
+  try {
+    return { n: 0, at: 0, ...JSON.parse(localStorage.getItem(PUSH_ASK_KEY) || '{}') };
+  } catch {
+    return { n: 0, at: 0 };
   }
-  if (!pushSupported() || Notification.permission !== 'default') return;
-  localStorage.setItem(PUSH_ASKED_KEY, '1');
-  toast('Get a notification when they reply?', { name: 'push-on', label: 'Turn on' });
+}
+function pushAskDue() {
+  if (!state.me || state.round?.sandbox || isStandalone() && !pushSupported()) return false;
+  const needsHomeScreen = isIOS && !isStandalone();
+  if (!needsHomeScreen && (!pushSupported() || Notification.permission !== 'default')) return false;
+  const { n, at } = pushAskState();
+  return n < ASK_GAP_DAYS.length && Date.now() - at >= ASK_GAP_DAYS[n] * 864e5;
+}
+function notePushAsk() {
+  const { n } = pushAskState();
+  localStorage.setItem(PUSH_ASK_KEY, JSON.stringify({ n: n + 1, at: Date.now() }));
+}
+
+// A sheet that asks. Returns whether it opened.
+function maybeAskPush() {
+  if (!pushAskDue() || !$('#sheet').hidden) return false;
+  notePushAsk();
+  const homeScreen = isIOS && !isStandalone();
+  const el = document.createElement('div');
+  el.className = 'step ask-push';
+  el.innerHTML = `
+    <span class="ask-icon" aria-hidden="true"><i class="ph ph-bell-ringing"></i></span>
+    <h2>Know when they write back</h2>
+    <p class="sub">Get a notification for new messages, each day’s question, and the reveal. Nobody’s name is ever shown in them.</p>
+    ${homeScreen ? `<p class="sub ask-ios">iPhone only sends notifications from apps on your Home Screen. It takes a few seconds:</p>${iosStepsHtml()}` : ''}
+    <div class="ask-actions">
+      ${homeScreen
+        ? '<button class="btn btn-primary btn-lg btn-block" data-close>Got it</button>'
+        : '<button class="btn btn-primary btn-lg btn-block" data-push-on>Turn on notifications</button><button class="btn btn-ghost btn-lg btn-block" data-close>Not now</button>'}
+    </div>`;
+  $('[data-close]', el).addEventListener('click', closeSheet);
+  $('[data-push-on]', el)?.addEventListener('click', async (e) => {
+    e.currentTarget.disabled = true;
+    let ok = false;
+    try {
+      ok = await enablePush();
+    } catch {}
+    closeSheet();
+    toast(ok ? 'Notifications are on' : Notification.permission === 'denied' ? 'Notifications are blocked. You can allow them in settings.' : 'Notifications are still off. You can turn them on in your profile.');
+  });
+  if (homeScreen) prepareHandoff();
+  openSheet(el, 'Notifications');
+  return true;
+}
+
+// After sending a message, a lighter nudge, when one is due.
+function maybeOfferPush() {
+  if (!pushAskDue() || pushAskState().n === 0) return;
+  notePushAsk();
+  if (isIOS && !isStandalone()) toast('Want to know when they reply? Add the app to your Home Screen.', { name: 'menu', label: 'How' });
+  else toast('Get a notification when they reply?', { name: 'push-on', label: 'Turn on' });
 }
 
 // Opening the app from a notification: go to that chat.
@@ -2383,6 +2517,8 @@ document.addEventListener('click', (e) => {
       return startOnboarding().catch((err) => toast(err.message));
     case 'resume':
       return openApp();
+    case 'have-code':
+      return openCodeSheet();
     case 'demo':
       return openDemoSheet();
     case 'demo-day':
@@ -2481,6 +2617,12 @@ document.addEventListener('visibilitychange', () => {
     const data = await api('/api/questions');
     state.questions = data.questions;
   } catch {}
+  // The iPhone Home Screen app's first open carries a sign-in code from Safari.
+  const handoff = new URLSearchParams(location.search).get('handoff');
+  if (handoff) {
+    history.replaceState(null, '', '/');
+    if (!state.token) await claimCode(handoff).catch(() => {});
+  }
   if (state.token) {
     try {
       applyMe(await api('/api/me'));

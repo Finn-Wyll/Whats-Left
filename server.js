@@ -128,6 +128,15 @@ const STATIC_ROOTS = [
   ['/', PUBLIC],
 ];
 
+// The manifest can carry a one-time sign-in code in its start address, so the
+// iPhone Home Screen app (which has its own storage) opens signed in.
+const MANIFEST = JSON.parse(fs.readFileSync(path.join(PUBLIC, 'manifest.webmanifest'), 'utf8'));
+function serveManifest(res, url) {
+  const code = (url.searchParams.get('handoff') || '').replace(/[^A-Za-z0-9]/g, '').slice(0, 16);
+  res.writeHead(200, { 'Content-Type': MIME['.webmanifest'], 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(code ? { ...MANIFEST, start_url: `/?handoff=${code}` } : MANIFEST));
+}
+
 function serveStatic(req, res, pathname) {
   for (const [prefix, root] of STATIC_ROOTS) {
     if (!pathname.startsWith(prefix)) continue;
@@ -192,6 +201,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
   try {
     if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
+    if (url.pathname === '/manifest.webmanifest') return serveManifest(res, url);
     serveStatic(req, res, decodeURIComponent(url.pathname));
   } catch (err) {
     console.error(err);
