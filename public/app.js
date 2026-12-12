@@ -307,11 +307,8 @@ function initLanding() {
     .catch(() => {});
 
   if (state.token) $('[data-action="resume"]').hidden = false;
-  // Signed out in the iPhone Home Screen app: signing in matters more than the demo.
-  if (!state.token && isIOS && isStandalone()) {
-    $('.hero [data-action="signin"]').hidden = false;
-    $('.hero [data-action="demo"]').hidden = true;
-  }
+  // Signed out in the iPhone Home Screen app: offer Sign in next to the demo.
+  if (!state.token && isIOS && isStandalone()) $('.hero [data-action="signin"]').hidden = false;
 }
 
 // ---------- Question steps (shared by onboarding and the new-questions sheet) ----------
@@ -2224,6 +2221,10 @@ function openMenu() {
     <p class="sub" style="margin:0">${state.me.name ? `Your name, ${esc(state.me.name)}, is hidden from everyone until the round ends, then shown only to people you both wrote to.` : 'Your real name is hidden from everyone until the round ends, then shown only to people you both wrote to.'}</p>
     ${state.me.email ? `<p class="muted small signed-in">Signs in with <strong>${esc(state.me.email)}</strong></p>` : ''}
     <section class="notify" aria-labelledby="notify-title"></section>
+    ${state.round.sandbox ? '' : `<section class="menu-demo" aria-labelledby="menu-demo-title">
+      <div class="min-w-0"><h3 id="menu-demo-title">Try a demo</h3><p class="muted small">A practice round with pretend people. Your real chats stay as they are.</p></div>
+      <button class="btn btn-ghost btn-sm" data-action="demo"><i class="ph ph-flask" aria-hidden="true"></i>Start</button>
+    </section>`}
     <div class="step-actions">
       <button class="btn btn-ghost btn-md" data-close>Done</button>
       <button class="btn btn-ghost btn-md" data-signout style="color: var(--danger)">${state.round.sandbox ? 'Leave demo' : 'Leave on this device'}</button>

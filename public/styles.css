@@ -918,6 +918,10 @@ button.prompt .reply {
 .notify-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .notify-steps { margin: 0; padding-left: 1.2rem; display: grid; gap: 0.35rem; font-size: 0.875rem; line-height: 1.45; }
 .notify-steps strong { font-weight: 600; }
+.menu-demo { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+.menu-demo h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+.menu-demo p { margin: 0.2rem 0 0; line-height: 1.45; }
+.menu-demo .btn { flex: none; gap: 0.4rem; }
 .kbd { display: inline-flex; align-items: center; gap: 0.2rem; padding: 0.05rem 0.4rem; border-radius: 6px; background: var(--surface-2); font-weight: 500; white-space: nowrap; }
 
 /* An on/off switch: neutral when off, ink when on */
