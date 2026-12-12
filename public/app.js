@@ -92,12 +92,14 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2
 const dayFmt = new Intl.DateTimeFormat(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
 
 let toastTimer;
-function toast(text) {
+// A short notice. With an action, it carries a button and stays up a little longer.
+function toast(text, action) {
   const el = $('#toast');
-  el.textContent = text;
+  el.innerHTML = esc(text) + (action ? ` <button class="toast-action" data-action="${action.name}">${esc(action.label)}</button>` : '');
+  el.classList.toggle('actionable', !!action);
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => el.classList.remove('show'), action ? 5000 : 2600);
 }
 
 function show(viewId) {
@@ -473,7 +475,7 @@ async function openApp({ celebrate = false } = {}) {
   ticker = setInterval(tick, 1000);
   tick();
   if (celebrate) showCelebrate();
-  else maybeShowReveal();
+  else if (!maybeShowReveal()) maybeAskToday();
 }
 
 function connect() {
@@ -521,9 +523,10 @@ function afterRefresh() {
   renderChatHead();
   noticeNewKeepers();
   if (state.round.today !== lastToday) {
-    if (state.round.today > lastToday && !state.round.over) toast(`Day ${state.round.today}: a new question is here`);
+    if (state.round.today > lastToday && !state.round.over) toast(`Day ${state.round.today}: a new question is here`, { name: 'questions', label: 'Answer' });
     lastToday = state.round.today;
   }
+  renderSuggest();
   if (state.round.over && !lastOver) {
     lastOver = true;
     renderChat();
@@ -556,7 +559,7 @@ function tick() {
     }
     return;
   }
-  pill.innerHTML = `<span class="clock-ring" style="--p:${p.toFixed(4)}" aria-hidden="true"></span> Reveal in ${countdown(r.endsAt - t)}`;
+  pill.innerHTML = `<span class="clock-ring" style="--p:${p.toFixed(4)}" aria-hidden="true"></span> <span class="pill-long">Reveal in </span>${countdown(r.endsAt - t)}`;
   const day = dayAt(t);
   if (day > r.today) {
     r.today = day;
@@ -611,7 +614,6 @@ function renderList() {
   const kept = state.contacts.filter((c) => c.kept);
   let html = '';
   if (state.round.sandbox) html += demoCardHtml();
-  if (!over) html += todayHtml([...kept, ...five]);
 
   if (over) {
     const revealed = state.contacts.filter((c) => c.identity);
@@ -640,14 +642,30 @@ function renderList() {
 
   list.innerHTML = html;
   playFlip(before);
+  renderQuestionButton();
   tick();
 }
 
-// Today's question: answer it, then see how each of your five answered.
-function todayHtml(five) {
-  // `five` here is everyone you're matched with: your keeps, then your five.
+// ---------- Daily question ----------
+
+// The top bar button: shows a badge while today's (or a missed) question is unanswered.
+function renderQuestionButton() {
+  const btn = $('[data-action="questions"]');
+  const badge = $('#q-badge');
+  const q = !state.round.over && todayQuestion();
+  btn.hidden = !q;
+  const n = q ? (state.me.answers[q.id] === undefined ? 1 : 0) + missedQuestions().length : 0;
+  badge.hidden = !n;
+  badge.textContent = n;
+  btn.setAttribute('aria-label', n ? `Daily question, ${n} to answer` : 'Daily question');
+}
+
+// The question sheet: today's question, then how each of your matches answered.
+function openQuestionsSheet() {
   const q = todayQuestion();
-  if (!q) return '';
+  if (!q || state.round.over) return;
+  const kept = state.contacts.filter((c) => c.kept);
+  const five = [...kept, ...state.contacts.filter((c) => c.rank).sort((a, b) => a.rank - b.rank)];
   const mine = state.me.answers[q.id];
   const missed = missedQuestions().length;
   const answered = five.filter((c) => c.answeredToday).length;
@@ -655,8 +673,8 @@ function todayHtml(five) {
   if (mine === undefined) {
     body = `
       <div class="today-faces" aria-hidden="true">${five.map((c) => auraHtml(c, 'sm' + (c.answeredToday ? '' : ' ghost'))).join('')}</div>
-      <p class="today-note">${five.length ? `${answered === five.length ? `All ${five.length}` : `${answered} of ${five.length}`} of your matches ${answered === 1 ? 'has' : 'have'} answered. Answer to see theirs.` : 'Answer now. You will see your five’s answers as they come in.'}</p>
-      <button class="btn btn-primary btn-sm" data-action="answer">Answer</button>`;
+      <p class="today-note">${five.length ? `${answered === five.length ? `All ${five.length}` : `${answered} of ${five.length}`} of your matches ${answered === 1 ? 'has' : 'have'} answered. Answer to see theirs.` : 'Answer now. You will see your matches’ answers as they come in.'}</p>
+      <button class="btn btn-primary btn-lg btn-block" data-action="answer">Answer</button>`;
   } else {
     body = `
       <p class="today-mine"><span>You</span> ${esc(answerLabel(q, mine))}</p>
@@ -668,14 +686,60 @@ function todayHtml(five) {
           <span class="who"><span class="name">${esc(c.alias)}</span><span class="${v === undefined ? 'muted' : 'ans'}">${v === undefined ? 'Not answered yet' : esc(answerLabel(q, v))}</span></span>
           ${same ? '<i class="ph-fill ph-heart same-mark" aria-label="Same as you"></i>' : v !== undefined ? '<i class="ph ph-arrow-bend-up-left reply-mark" aria-hidden="true"></i>' : ''}
         </button></li>`;
-      }).join('')}</ul>`;
+      }).join('')}</ul>
+      <p class="today-note">Tap an answer to reply to it.</p>`;
   }
-  return `<section class="today" aria-labelledby="today-q">
+  const el = document.createElement('div');
+  el.className = 'step questions-sheet';
+  el.innerHTML = `
     <div class="today-top"><span class="kicker tabular">Day ${state.round.today} of ${state.round.days}</span><span class="muted small tabular" id="next-q"></span></div>
-    <p class="today-prompt" id="today-q">${esc(q.prompt)}</p>
+    <h2 id="today-q">${esc(q.prompt)}</h2>
     ${body}
-    ${missed ? `<button class="today-missed" data-action="catch-up">You missed ${missed} earlier question${missed > 1 ? 's' : ''}. Catch up <i class="ph ph-caret-right" aria-hidden="true"></i></button>` : ''}
-  </section>`;
+    ${missed ? `<button class="today-missed" data-action="catch-up">You missed ${missed} earlier question${missed > 1 ? 's' : ''}. Catch up <i class="ph ph-caret-right" aria-hidden="true"></i></button>` : ''}`;
+  openSheet(el, 'Daily question');
+  tick();
+}
+
+// Once a day, when the app opens and today's question is unanswered, ask it.
+function maybeAskToday() {
+  const q = todayQuestion();
+  if (!q || state.round.over || state.me.answers[q.id] !== undefined) return;
+  const key = `whatsleft.asked.${state.me.id}`;
+  const stamp = `${state.round.startsAt}:${state.round.today}`;
+  if (localStorage.getItem(key) === stamp) return;
+  localStorage.setItem(key, stamp);
+  openNewQuestions([q], 'Today’s question', openQuestionsSheet);
+}
+
+// In a chat, a suggestion above the composer (like a conversation starter):
+// their answer to today's question, ready to reply to. Hidden while you type.
+function renderSuggest(animate) {
+  const box = $('#suggest');
+  if (!box) return;
+  const c = state.contacts.find((x) => x.id === state.activeId);
+  const q = todayQuestion();
+  let html = '';
+  if (c && q && !state.round.over && !c.identity && !state.quoting && !state.replyTo && !$('#compose')?.value.trim()) {
+    const mine = state.me.answers[q.id];
+    const theirs = c.answers?.[q.id];
+    const replied = (state.messages[c.id] || []).some((m) => m.from === 'me' && m.quote?.prompt === q.prompt);
+    if (mine === undefined && c.answeredToday) {
+      html = `<button type="button" class="suggest-chip" data-action="answer-chip">
+        <i class="ph ph-sparkle s-icon" aria-hidden="true"></i>
+        <span class="s-text"><span class="s-k">${esc(c.alias)} answered today’s question</span><span class="s-a">Answer it to see theirs</span></span>
+        <i class="ph ph-caret-right s-go" aria-hidden="true"></i></button>`;
+    } else if (mine !== undefined && theirs !== undefined && !replied) {
+      const same = sameAnswer(q, theirs, mine);
+      html = `<button type="button" class="suggest-chip" data-suggest="${q.id}" aria-label="Reply to ${esc(c.alias)}’s answer: ${esc(answerLabel(q, theirs))}">
+        <i class="ph ph-sparkle s-icon" aria-hidden="true"></i>
+        <span class="s-text"><span class="s-k">${esc(q.prompt)}</span><span class="s-a">${esc(answerLabel(q, theirs))}${same ? ' <span class="s-same">Same as you</span>' : ''}</span></span>
+        <i class="ph ph-arrow-bend-up-left s-go" aria-hidden="true"></i></button>`;
+    }
+  }
+  const wasHidden = box.hidden;
+  if (box.innerHTML !== html) box.innerHTML = html;
+  box.hidden = !html;
+  if (html && wasHidden && animate) enter(box, { y: 10 });
 }
 
 function fiveHtml(c) {
@@ -747,6 +811,7 @@ function renderChat() {
     <div class="chat-head" id="chat-head"></div>
     <div class="messages" id="messages" aria-live="polite"><div class="intro"><span class="skeleton" style="width: 60%; justify-self: center"></span></div></div>
     <form class="composer" id="composer">
+      <div class="suggest" id="suggest" hidden></div>
       <div class="quoting" id="quoting" hidden></div>
       <div class="emoji-panel" id="emoji-panel" role="dialog" aria-label="Emoji" hidden></div>
       <div class="composer-row">
@@ -879,6 +944,7 @@ async function loadMessages(id) {
   const c = state.contacts.find((x) => x.id === id);
   const list = state.messages[id];
   const box = $('#messages');
+  renderSuggest(true);
   if (!list.length) {
     box.innerHTML = introHtml(c);
     return;
@@ -1070,6 +1136,7 @@ function renderReplyBar(focus) {
   if (q && c) label = `Replying to their answer “${esc(answerLabel(q, c.answers[q.id]))}”`;
   else if (m) label = `Replying to <strong>${esc(senderName(m.from))}</strong>: ${partsHtml(m.parts)}`;
   bar.hidden = !label;
+  renderSuggest();
   if (!label) return;
   bar.innerHTML = `<i class="ph ph-arrow-bend-up-left" aria-hidden="true"></i><span>${label}</span><button type="button" class="icon-btn" data-action="unquote" aria-label="Cancel reply"><i class="ph ph-x" aria-hidden="true"></i></button>`;
   if (focus) $('#compose').focus();
@@ -1147,7 +1214,10 @@ function wireComposer(c) {
         ? '<i class="ph ph-eye-slash" aria-hidden="true"></i> Contact details are hidden until the reveal.'
         : '';
   };
-  input.addEventListener('input', update);
+  input.addEventListener('input', () => {
+    update();
+    renderSuggest();
+  });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
@@ -1169,6 +1239,7 @@ function wireComposer(c) {
       const { message } = await api(`/api/thread/${c.id}`, { method: 'POST', body: { text, quote, replyTo } });
       (state.messages[c.id] ||= []).push(message);
       appendMessage(message);
+      renderSuggest();
       scheduleRefresh();
     } catch (err) {
       input.value = text;
@@ -1294,7 +1365,8 @@ function openSheet(content, label, onClose) {
   sheet.scrollTop = 0;
   sheetOnClose = onClose;
   sheetY.to(0, { response: 0.42, precision: 0.001 });
-  setTimeout(() => sheet.querySelector('button, input')?.focus({ preventScroll: true }), 60);
+  // Focus the sheet itself (so nothing looks pre-selected), unless a field asks for focus.
+  setTimeout(() => (sheet.querySelector('[autofocus]') || sheet).focus({ preventScroll: true }), 60);
 }
 
 function closeSheet() {
@@ -1339,7 +1411,8 @@ function openProfileOf(c) {
   openSheet(el, `Answers from ${c.alias}`);
 }
 
-function openNewQuestions(qs, title) {
+// Answer one or more questions in a sheet. `onDone` runs after saving (by default: close).
+function openNewQuestions(qs, title, onDone) {
   if (!qs.length) return;
   const answers = {};
   let i = 0;
@@ -1359,10 +1432,11 @@ function openNewQuestions(qs, title) {
   const submit = async () => {
     try {
       applyMe(await api('/api/answers', { method: 'POST', body: { answers } }));
-      closeSheet();
       renderList();
       renderChatHead();
-      toast(qs.length > 1 ? 'Your five have been updated' : 'Here is how your five answered');
+      renderSuggest(true);
+      if (onDone) onDone();
+      else closeSheet();
     } catch (err) {
       toast(err.message);
       closeSheet();
@@ -1409,9 +1483,9 @@ function showCelebrate() {
 }
 
 function maybeShowReveal() {
-  if (!state.round?.over) return;
+  if (!state.round?.over) return false;
   const key = `whatsleft.revealSeen.${state.me.id}`;
-  if (localStorage.getItem(key)) return;
+  if (localStorage.getItem(key)) return false;
   localStorage.setItem(key, '1');
   const revealed = state.contacts.filter((c) => c.identity);
   const el = document.createElement('div');
@@ -1426,6 +1500,7 @@ function maybeShowReveal() {
     <button class="btn btn-primary btn-lg btn-block" data-close>${revealed.length ? 'Keep talking' : 'Close'}</button>`;
   $('[data-close]', el).addEventListener('click', closeSheet);
   openSheet(el, 'The reveal');
+  return true;
   popIn([...el.querySelectorAll('.reveal-card')], 350, 220);
 }
 
@@ -1564,9 +1639,12 @@ document.addEventListener('click', (e) => {
   // Tap someone's answer to today's question: open the chat, replying to it.
   const todayRow = e.target.closest('[data-today]');
   if (todayRow) {
+    if (!$('#sheet').hidden) closeSheet();
     openChat(todayRow.dataset.today);
     return setQuoting(todayQuestion()?.id);
   }
+  const suggestion = e.target.closest('[data-suggest]');
+  if (suggestion) return setQuoting(suggestion.dataset.suggest);
   const quote = e.target.closest('#messages [data-quote]');
   if (quote) return setQuoting(quote.dataset.quote);
   const reply = e.target.closest('[data-reply]');
@@ -1611,14 +1689,21 @@ document.addEventListener('click', (e) => {
       return back();
     case 'close-chat':
       return closeChat();
+    case 'questions':
+      $('#toast').classList.remove('show');
+      return openQuestionsSheet();
     case 'answer': {
       const q = todayQuestion();
-      return q && openNewQuestions([q], 'Today’s question');
+      return q && openNewQuestions([q], 'Today’s question', openQuestionsSheet);
+    }
+    case 'answer-chip': {
+      const q = todayQuestion();
+      return q && openNewQuestions([q], 'Today’s question', closeSheet);
     }
     case 'keep':
       return toggleKeep(e.target.closest('[data-keep]').dataset.keep);
     case 'catch-up':
-      return openNewQuestions(missedQuestions(), 'Earlier questions');
+      return openNewQuestions(missedQuestions(), 'Earlier questions', openQuestionsSheet);
     case 'menu':
       return openMenu();
     case 'profile': {

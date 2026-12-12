@@ -126,7 +126,10 @@
     <header class="topbar glass">
       <span class="brand" translate="no"><span class="brand-mark" aria-hidden="true"></span><span class="brand-word">What's Left</span></span>
       <div class="round-pill" id="round-pill"></div>
-      <button class="icon-btn" data-action="menu" aria-label="Your profile"><i class="ph ph-user-circle" aria-hidden="true"></i></button>
+      <div class="topbar-actions">
+        <button class="icon-btn q-btn" data-action="questions" aria-label="Daily question" hidden><i class="ph ph-bell" aria-hidden="true"></i><span class="q-badge tabular" id="q-badge" aria-hidden="true" hidden></span></button>
+        <button class="icon-btn" data-action="menu" aria-label="Your profile"><i class="ph ph-user-circle" aria-hidden="true"></i></button>
+      </div>
     </header>
     <div class="split">
       <aside class="list" id="list" aria-label="Your matches"></aside>
@@ -136,7 +139,7 @@
 
   <!-- Sheets -->
   <div class="scrim" id="scrim" hidden></div>
-  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Details" hidden></div>
+  <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-label="Details" tabindex="-1" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

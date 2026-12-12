@@ -452,6 +452,14 @@ button.prompt .reply {
   background: var(--surface); box-shadow: var(--shadow-sm); border-radius: 999px; padding: 0.35rem 0.85rem 0.35rem 0.4rem;
   font-size: 0.875rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.topbar-actions { display: flex; align-items: center; gap: 0.1rem; margin-right: -0.4rem; }
+.q-btn { position: relative; }
+.q-badge {
+  position: absolute; top: 0.2rem; right: 0.1rem; min-width: 1.15rem; height: 1.15rem; padding: 0 0.3rem;
+  border-radius: 999px; background: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 2px var(--bg);
+  font-size: 0.6875rem; font-weight: 700; line-height: 1.15rem; text-align: center;
+}
+@media (max-width: 360px) { .pill-long { display: none; } }
 .clock-ring { width: 1.6rem; height: 1.6rem; border-radius: 999px; background: conic-gradient(var(--accent) calc(var(--p) * 1turn), var(--surface-2) 0); display: grid; place-items: center; }
 .clock-ring::after { content: ""; width: 1.05rem; height: 1.05rem; border-radius: inherit; background: var(--surface); }
 
@@ -525,17 +533,14 @@ button.prompt .reply {
 .demo-actions .btn-ghost { background: var(--surface); gap: 0.4rem; }
 .demo-actions .btn-ghost:hover:not(:disabled) { background: var(--surface); box-shadow: var(--shadow-sm); }
 
-.today {
-  background: var(--surface); border-radius: 22px; padding: 1rem 1rem 0.9rem; margin: 0 0 0.5rem;
-  box-shadow: var(--shadow-sm); display: grid; gap: 0.65rem;
-}
 .today-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
-.today .kicker { font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
-.today-prompt { margin: 0; font-family: var(--font-display); font-size: 1.1875rem; font-weight: 650; line-height: 1.25; letter-spacing: -0.015em; text-wrap: balance; }
+.questions-sheet { gap: 0.9rem; }
+.questions-sheet .kicker { font-size: 0.8125rem; font-weight: 700; color: var(--accent); }
+.questions-sheet h2 { margin-top: -0.35rem; }
+.questions-sheet .today-list { margin: 0; background: var(--surface); border-radius: 22px; padding: 0.35rem; box-shadow: var(--shadow-sm); }
 .today-faces { display: flex; padding-left: 0.4rem; }
-.today-faces .aura { margin-left: -0.4rem; box-shadow: 0 0 0 2px var(--surface); }
+.today-faces .aura { margin-left: -0.4rem; box-shadow: 0 0 0 2px var(--bg); }
 .today-note { margin: 0; font-size: 0.875rem; color: var(--muted); }
-.today .btn { justify-self: start; }
 .today-mine { margin: 0; font-size: 0.9375rem; font-weight: 600; display: flex; gap: 0.5rem; align-items: baseline; }
 .today-mine span { font-size: 0.75rem; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 0.1rem 0.5rem; }
 .today-list { list-style: none; margin: 0 -0.4rem; padding: 0; display: grid; }
@@ -596,6 +601,23 @@ button.prompt .reply {
 .composer .send { width: 2.6rem; height: 2.6rem; flex: none; padding: 0; font-size: 1.1rem; box-shadow: none; }
 .composer .hint { padding-left: 1rem; min-height: 1.2em; }
 .composer .hint.warn { color: var(--accent); font-weight: 600; }
+/* Suggestion above the composer: their answer to today's question, one tap to reply */
+.suggest { display: flex; }
+.suggest-chip {
+  display: flex; align-items: center; gap: 0.65rem; max-width: 100%; min-width: 0;
+  border: 0; cursor: pointer; text-align: left; color: var(--text);
+  background: var(--surface); box-shadow: var(--shadow-sm); border-radius: 18px; padding: 0.55rem 0.75rem 0.55rem 0.7rem;
+  transition: transform 120ms ease-out, box-shadow 200ms var(--ease);
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.suggest-chip:hover { box-shadow: var(--shadow); }
+.suggest-chip:active { transform: scale(0.98); }
+.suggest-chip .s-icon { color: var(--accent); font-size: 1.1rem; flex: none; }
+.suggest-chip .s-text { display: grid; min-width: 0; }
+.suggest-chip .s-k { font-size: 0.75rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest-chip .s-a { font-size: 0.9375rem; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.suggest-chip .s-same { font-size: 0.75rem; font-weight: 700; color: var(--accent); margin-left: 0.3rem; }
+.suggest-chip .s-go { color: var(--accent); font-size: 1rem; flex: none; margin-left: 0.15rem; }
 .quoting { display: flex; align-items: center; gap: 0.5rem; font-size: 0.8125rem; color: var(--muted); padding: 0 0.5rem 0 1rem; }
 .quoting > span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .quoting .icon-btn { width: 1.9rem; height: 1.9rem; font-size: 1rem; }
@@ -618,6 +640,7 @@ button.prompt .reply {
   transform: translate(-50%, 100%);
 }
 .sheet > * { min-width: 0; }
+.sheet:focus { outline: none; }
 .sheet .grabber { width: 2.25rem; height: 5px; border-radius: 999px; background: var(--line); margin: 0.25rem auto 1rem; }
 .sheet .step { padding-top: 0.25rem; }
 .profile-head { display: flex; gap: 1rem; align-items: center; }
@@ -648,6 +671,11 @@ button.prompt .reply {
   transition: opacity 250ms var(--ease), transform 350ms var(--ease);
 }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast.actionable.show { pointer-events: auto; display: inline-flex; align-items: center; gap: 0.6rem; padding-right: 0.4rem; }
+.toast-action {
+  border: 0; cursor: pointer; border-radius: 999px; padding: 0.35rem 0.8rem; font: inherit; font-size: 0.875rem; font-weight: 700;
+  background: var(--accent); color: var(--accent-ink); white-space: nowrap; touch-action: manipulation;
+}
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
