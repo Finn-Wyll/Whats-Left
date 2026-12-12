@@ -6,7 +6,8 @@
   "scripts": {
     "start": "node server.js",
     "demo": "ROUND_MINUTES=30 DEMO_USERS=12 DATA_FILE=data/demo.json node server.js",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "build:emoji": "node scripts/build-emoji.js"
   },
   "repository": {
     "type": "git",
@@ -23,5 +24,9 @@
   "private": true,
   "engines": {
     "node": ">=18"
+  },
+  "devDependencies": {
+    "emojibase-data": "^18.0.0",
+    "emojilib": "^4.0.3"
   }
 }

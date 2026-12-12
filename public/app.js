@@ -1049,9 +1049,10 @@ async function react(id, emoji) {
   }
 }
 
-function openReactBar(id) {
+function openReactBar(id, fromHold = false) {
   const open = document.querySelector('#messages .react-bar');
   const same = open?.dataset.for === id;
+  if (same && fromHold) return;
   closeReactBar();
   if (same) return;
   const msg = document.querySelector(`#messages [data-msg="${CSS.escape(id)}"]`);
@@ -1144,21 +1145,213 @@ function renderReplyBar(focus) {
 
 // ---------- Emoji picker ----------
 
-const EMOJI = {
-  Smileys: '😀 😄 😁 😆 😂 🤣 😊 🙂 😉 😍 🥰 😘 😋 😜 🤪 😎 🤩 🥳 😏 😌 🤔 🤨 😮 😳 🥺 😅 😬 🙃 😴 😇 🤭 🫠',
-  Love: '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💕 💞 💓 💗 💖 💘 💝 😻 💋 🌹',
-  Gestures: '👋 👍 👎 👏 🙌 🙏 🤝 ✌️ 🤞 🤙 👌 🫶 💪 👀 🤷 🤦',
-  Things: '🔥 ✨ 🎉 ☕ 🍕 🍷 🍿 🎶 🎧 📚 🎮 ✈️ 🌍 🌙 ☀️ 🌧️ 🐶 🐱 ⚽ 🏃',
-};
+// Every emoji, grouped like Apple's keyboard, with search. The list (public/emoji.json,
+// built by scripts/build-emoji.js) loads the first time the picker opens.
+// Each entry: [emoji, name, search words, skin tones or 0, 1 if newer than every phone supports].
 const RECENT_KEY = 'whatsleft.recentEmoji';
+const TONE_KEY = 'whatsleft.skinTone';
 const recentEmoji = () => JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+const TONES = ['✋', '✋🏻', '✋🏼', '✋🏽', '✋🏾', '✋🏿'];
+const TONE_NAMES = ['Default', 'Light', 'Medium-light', 'Medium', 'Medium-dark', 'Dark'];
+// Used if the full list can't load.
+const FALLBACK_EMOJI = '😀 😄 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😏 🤔 😮 🥺 😅 🙃 😇 ❤️ 🧡 💛 💚 💙 💜 💕 👋 👍 👏 🙌 🙏 🤝 🔥 ✨ 🎉 ☕ 🍕 🎶 ✈️ 🌙 ☀️';
+
+let emojiData = null; // { categories: [{ id, name, icon, emoji: [...] }] }
+let emojiLoading = null;
+function loadEmoji() {
+  emojiLoading ||= fetch('/emoji.json')
+    .then((r) => (r.ok ? r.json() : Promise.reject(new Error('emoji'))))
+    .then((d) => {
+      // The newest emoji only show if this device's emoji font has them.
+      for (const c of d.categories) c.emoji = c.emoji.filter((row) => !row[4] || canDrawEmoji(row[0]));
+      return (emojiData = d);
+    })
+    .catch(() => {
+      emojiLoading = null;
+      return null;
+    });
+  return emojiLoading;
+}
+// Can this device draw the emoji as one colour glyph? Missing ones come out as a grey box,
+// or as their parts side by side (wider than one emoji).
+let emojiCanvas = null;
+function canDrawEmoji(e) {
+  try {
+    emojiCanvas ||= Object.assign(document.createElement('canvas'), { width: 40, height: 40 }).getContext('2d', { willReadFrequently: true });
+    const ctx = emojiCanvas;
+    ctx.font = `32px ${getComputedStyle(document.documentElement).getPropertyValue('--emoji') || 'sans-serif'}`;
+    ctx.textBaseline = 'top';
+    if (ctx.measureText(e).width > ctx.measureText('😀').width * 1.3) return false;
+    ctx.clearRect(0, 0, 40, 40);
+    ctx.fillStyle = '#000';
+    ctx.fillText(e, 0, 0);
+    const px = ctx.getImageData(0, 0, 40, 40).data;
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] && (px[i] !== px[i + 1] || px[i + 1] !== px[i + 2])) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+const skinTone = () => Number(localStorage.getItem(TONE_KEY) || 0);
+const withTone = (row, tone = skinTone()) => (tone && row[3] ? row[3][tone - 1] : row[0]);
+const emojiButton = (e, name) => `<button type="button" class="emoji" data-emoji="${e}" aria-label="${esc(name || e)}" title="${esc(name || '')}">${e}</button>`;
+
+// The emoji names, for labels on recent emoji (stored with their tone).
+let emojiNames = null;
+function nameOf(e) {
+  if (!emojiData) return e;
+  if (!emojiNames) {
+    emojiNames = new Map();
+    for (const c of emojiData.categories) for (const row of c.emoji) [row[0], ...(row[3] || [])].forEach((x) => emojiNames.set(x, row[1]));
+  }
+  return emojiNames.get(e) || e;
+}
+
+// The grid for every category is built once per skin tone and reused.
+const gridCache = new Map();
+function categoriesHtml() {
+  const tone = skinTone();
+  if (!gridCache.has(tone)) {
+    gridCache.set(tone, emojiData.categories.map((c) => `<section class="emoji-section" data-cat="${c.id}" aria-label="${esc(c.name)}">
+      <h4 class="emoji-label">${esc(c.name)}</h4>
+      <div class="emoji-grid">${c.emoji.map((row) => emojiButton(withTone(row, tone), row[1])).join('')}</div>
+    </section>`).join(''));
+  }
+  return gridCache.get(tone);
+}
+
+// Every query word must start a word in the emoji's name or keywords.
+function searchEmoji(query) {
+  const words = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  if (!words.length || !emojiData) return [];
+  const results = [];
+  for (const c of emojiData.categories) {
+    for (const row of c.emoji) {
+      const hay = ' ' + row[2];
+      if (!words.every((w) => hay.includes(' ' + w))) continue;
+      const name = ' ' + row[1].toLowerCase() + ' ';
+      const whole = (text, w) => text.includes(' ' + w + ' ');
+      // Whole words beat prefixes ("lol" is 😂 before 🍭), and the name beats keywords.
+      const tier = words.every((w) => whole(name, w)) ? 0
+        : words.every((w) => whole(hay + ' ', w)) ? 1
+        : words.every((w) => name.includes(' ' + w)) ? 2 : 3;
+      // Keyword matches keep the picker's order (popular faces first); the rest, shorter names first.
+      const score = tier * 10000 + (tier === 1 ? results.length : row[1].length);
+      results.push([score, row]);
+    }
+  }
+  return results.sort((a, b) => a[0] - b[0]).slice(0, 120).map(([, row]) => row);
+}
 
 function renderEmojiPanel() {
   const panel = $('#emoji-panel');
-  const sections = { ...(recentEmoji().length ? { Recent: recentEmoji().join(' ') } : {}), ...EMOJI };
-  panel.innerHTML = Object.entries(sections)
-    .map(([name, list]) => `<div class="emoji-section"><div class="emoji-label">${name}</div><div class="emoji-grid">${list.split(' ').map((e) => `<button type="button" class="emoji" data-emoji="${e}" aria-label="${e}">${e}</button>`).join('')}</div></div>`)
-    .join('');
+  const recent = recentEmoji();
+  const cats = emojiData?.categories || [];
+  panel.innerHTML = `
+    <div class="emoji-top">
+      <label class="emoji-search">
+        <i class="ph ph-magnifying-glass" aria-hidden="true"></i>
+        <input type="search" id="emoji-q" placeholder="Search emoji" aria-label="Search emoji" autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done" />
+      </label>
+      <button type="button" class="emoji-tone" data-tone-open aria-label="Skin tone: ${TONE_NAMES[skinTone()]}" aria-expanded="false">${TONES[skinTone()]}</button>
+      <div class="tone-pick" role="group" aria-label="Skin tone" hidden>${TONES.map((t, i) => `<button type="button" class="emoji" data-tone="${i}" aria-label="${TONE_NAMES[i]}" aria-pressed="${i === skinTone()}">${t}</button>`).join('')}</div>
+    </div>
+    <div class="emoji-scroll" id="emoji-scroll">
+      <div class="emoji-results" id="emoji-results" hidden></div>
+      <div class="emoji-all" id="emoji-all">
+        ${recent.length ? `<section class="emoji-section" data-cat="recent" aria-label="Frequently used"><h4 class="emoji-label">Frequently Used</h4><div class="emoji-grid">${recent.map((e) => emojiButton(e, nameOf(e))).join('')}</div></section>` : ''}
+        ${emojiData ? categoriesHtml() : `<section class="emoji-section" aria-label="Emoji"><div class="emoji-grid">${FALLBACK_EMOJI.split(' ').map((e) => emojiButton(e)).join('')}</div>${emojiLoading ? '<p class="emoji-empty">Loading all emoji…</p>' : ''}</section>`}
+      </div>
+    </div>
+    ${cats.length ? `<nav class="emoji-cats" aria-label="Emoji categories">
+      ${recent.length ? `<button type="button" data-cat-jump="recent" aria-label="Frequently used"><i class="ph ph-clock" aria-hidden="true"></i></button>` : ''}
+      ${cats.map((c) => `<button type="button" data-cat-jump="${c.id}" aria-label="${esc(c.name)}"><i class="ph ph-${c.icon}" aria-hidden="true"></i></button>`).join('')}
+    </nav>` : ''}`;
+  wireEmojiPanel(panel);
+}
+
+function wireEmojiPanel(panel) {
+  // The panel element stays; its contents are redrawn. Drop the last set of listeners first.
+  panel._wired?.abort();
+  panel._wired = new AbortController();
+  const { signal } = panel._wired;
+  const scroll = $('#emoji-scroll', panel);
+  const results = $('#emoji-results', panel);
+  const all = $('#emoji-all', panel);
+  const q = $('#emoji-q', panel);
+  const cats = panel.querySelectorAll('[data-cat-jump]');
+  let jumping = null;
+  const markCategory = () => {
+    if (!results.hidden || jumping) return;
+    const top = scroll.scrollTop + 8;
+    let current = null;
+    all.querySelectorAll('.emoji-section[data-cat]').forEach((sec) => {
+      if (sec.offsetTop - all.offsetTop <= top) current = sec.dataset.cat;
+    });
+    cats.forEach((b) => b.setAttribute('aria-current', String(b.dataset.catJump === (current || cats[0]?.dataset.catJump))));
+  };
+  let frame = 0;
+  scroll.addEventListener('scroll', () => {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(markCategory);
+  }, { passive: true });
+  markCategory();
+  q.addEventListener('input', () => {
+    const text = q.value.trim();
+    results.hidden = !text;
+    all.hidden = !!text;
+    panel.querySelector('.emoji-cats')?.toggleAttribute('inert', !!text);
+    if (!text) return markCategory();
+    const found = searchEmoji(text);
+    results.innerHTML = found.length
+      ? `<div class="emoji-grid">${found.map((row) => emojiButton(withTone(row), row[1])).join('')}</div>`
+      : `<p class="emoji-empty">No emoji for “${esc(text)}”</p>`;
+    scroll.scrollTop = 0;
+  });
+  q.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      results.querySelector('[data-emoji]')?.click();
+    }
+    if (e.key === 'Escape' && q.value) {
+      e.stopPropagation();
+      q.value = '';
+      q.dispatchEvent(new Event('input'));
+    }
+  });
+  panel.addEventListener('click', (e) => {
+    const jump = e.target.closest('[data-cat-jump]');
+    if (jump) {
+      const sec = all.querySelector(`[data-cat="${jump.dataset.catJump}"]`);
+      if (!sec) return;
+      // Light up the tapped category now, not each one the scroll passes on the way.
+      cats.forEach((b) => b.setAttribute('aria-current', String(b === jump)));
+      clearTimeout(jumping);
+      jumping = setTimeout(() => (jumping = null), 1500);
+      scroll.addEventListener('scrollend', () => { clearTimeout(jumping); jumping = null; }, { once: true, signal });
+      scroll.scrollTo({ top: sec.offsetTop - all.offsetTop, behavior: reduceMotion.matches ? 'auto' : 'smooth' });
+      return;
+    }
+    const pick = panel.querySelector('.tone-pick');
+    if (e.target.closest('[data-tone-open]')) {
+      pick.hidden = !pick.hidden;
+      e.target.closest('[data-tone-open]').setAttribute('aria-expanded', String(!pick.hidden));
+      return;
+    }
+    const tone = e.target.closest('[data-tone]');
+    if (tone) {
+      localStorage.setItem(TONE_KEY, tone.dataset.tone);
+      const query = q.value;
+      const top = scroll.scrollTop;
+      renderEmojiPanel();
+      const q2 = $('#emoji-q', panel);
+      if (query) {
+        q2.value = query;
+        q2.dispatchEvent(new Event('input'));
+      }
+      $('#emoji-scroll', panel).scrollTop = top;
+    }
+  }, { signal });
 }
 
 function toggleEmoji(open) {
@@ -1168,14 +1361,22 @@ function toggleEmoji(open) {
   open ??= panel.hidden;
   if (!open) state.reactTarget = null;
   panel.setAttribute('aria-label', state.reactTarget ? 'React with emoji' : 'Emoji');
-  if (open) renderEmojiPanel();
+  if (open) {
+    // First open: show a few while the full list loads, then swap it in.
+    if (!emojiData) loadEmoji().then(() => !panel.hidden && renderEmojiPanel());
+    renderEmojiPanel();
+  }
   panel.hidden = !open;
   btn?.setAttribute('aria-expanded', String(open));
-  if (open) enter(panel, { y: 8, response: 0.3 });
+  if (open) {
+    enter(panel, { y: 8, response: 0.3 });
+    // Type to search straight away on a computer; on a phone, wait for a tap (no keyboard jump).
+    if (!matchMedia('(hover: none)').matches) $('#emoji-q', panel)?.focus({ preventScroll: true });
+  }
 }
 
 function insertEmoji(e) {
-  const recentList = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 16);
+  const recentList = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 24);
   if (state.reactTarget) {
     const id = state.reactTarget;
     toggleEmoji(false);
@@ -1188,8 +1389,7 @@ function insertEmoji(e) {
   input.setRangeText(e, start, end, 'end');
   input.dispatchEvent(new Event('input'));
   if (!isNarrow()) input.focus({ preventScroll: true });
-  const recent = [e, ...recentEmoji().filter((x) => x !== e)].slice(0, 16);
-  localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+  localStorage.setItem(RECENT_KEY, JSON.stringify(recentList));
 }
 
 function wireComposer(c) {
@@ -1301,20 +1501,45 @@ function initChatGesture() {
 // Swipe a message to the right to reply (touch). Tracks the finger, resists
 // past the trigger point, gives a tick when armed, and springs home.
 // Tap alternative: tap the message to show its reply button.
+// Touch gestures on messages, as in other messaging apps:
+// swipe right to reply, press and hold to react, double-tap to heart.
 function initSwipeToReply() {
   const chat = $('#chat');
   const TRIGGER = 56;
+  const HOLD_MS = 420;
+  const DOUBLE_TAP_MS = 300;
   let d = null;
+  let lastTap = null; // { id, at }
+  let swallowClick = false;
+  const cancelHold = () => {
+    clearTimeout(d?.hold);
+    d?.msg.classList.remove('pressing');
+  };
   chat.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse') return;
-    const msg = e.target.closest('.msg');
-    if (!msg || e.target.closest('button') || chat.getBoundingClientRect().left + 24 > e.clientX) return;
-    d = { msg, bubble: msg.querySelector('.bubble'), x0: e.clientX, y0: e.clientY, active: false, armed: false, x: 0, id: e.pointerId };
+    const msg = e.target.closest('#messages .msg');
+    // The quoted message inside a bubble is a button too, but holding it should still react.
+    const control = e.target.closest('button:not([data-jump]), .react-bar');
+    if (!msg || control || chat.getBoundingClientRect().left + 24 > e.clientX) return;
+    d = { msg, bubble: msg.querySelector('.bubble'), x0: e.clientX, y0: e.clientY, active: false, armed: false, x: 0, id: e.pointerId, held: false };
+    // Press and hold: the bubble sinks a little, then the reaction bar opens.
+    msg.classList.add('pressing');
+    d.hold = setTimeout(() => {
+      if (!d || d.active) return;
+      d.held = true;
+      msg.classList.remove('pressing');
+      navigator.vibrate?.(10);
+      lastTap = null;
+      swallowClick = true;
+      openReactBar(msg.dataset.msg, true);
+    }, HOLD_MS);
   });
   chat.addEventListener('pointermove', (e) => {
     if (!d || e.pointerId !== d.id) return;
     const dx = e.clientX - d.x0;
     const dy = e.clientY - d.y0;
+    if (Math.abs(dx) > 8 || Math.abs(dy) > 8) cancelHold();
+    if (d.held) return;
     if (!d.active) {
       if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) return (d = null);
       if (dx < 10) return;
@@ -1333,7 +1558,19 @@ function initSwipeToReply() {
       if (armed) navigator.vibrate?.(8);
     }
   });
-  const end = () => {
+  const end = (e) => {
+    cancelHold();
+    if (d && !d.active && !d.held && e.type === 'pointerup') {
+      // A quick tap: a second one on the same message hearts it.
+      const id = d.msg.dataset.msg;
+      const t = performance.now();
+      if (lastTap?.id === id && t - lastTap.at < DOUBLE_TAP_MS) {
+        lastTap = null;
+        swallowClick = true;
+        heartBurst(d.msg);
+        react(id, '❤️');
+      } else lastTap = { id, at: t };
+    }
     if (!d?.active) return (d = null);
     const { msg, armed, x } = d;
     d = null;
@@ -1343,6 +1580,37 @@ function initSwipeToReply() {
   };
   chat.addEventListener('pointerup', end);
   chat.addEventListener('pointercancel', end);
+  // After a hold or a double-tap, the tap itself should not also toggle the message.
+  chat.addEventListener('click', (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    if (e.target.closest('#messages .msg') && !e.target.closest('button:not([data-jump])')) e.stopPropagation();
+  }, true);
+  // No text-selection menu on a long press: the hold opens reactions instead.
+  chat.addEventListener('contextmenu', (e) => {
+    if (e.target.closest('#messages .bubble') && matchMedia('(hover: none)').matches) e.preventDefault();
+  });
+}
+
+// A heart that pops from the bubble on double-tap.
+function heartBurst(msg) {
+  if (reduceMotion.matches) return;
+  const bubble = msg.querySelector('.bubble');
+  if (!bubble) return;
+  const heart = document.createElement('span');
+  heart.className = 'heart-burst';
+  heart.setAttribute('aria-hidden', 'true');
+  heart.textContent = '❤️';
+  bubble.appendChild(heart);
+  heart.animate(
+    [
+      { transform: 'translate(-50%, -50%) scale(0.2)', opacity: 0 },
+      { transform: 'translate(-50%, -50%) scale(1.25)', opacity: 1, offset: 0.35 },
+      { transform: 'translate(-50%, -50%) scale(1)', opacity: 1, offset: 0.6 },
+      { transform: 'translate(-50%, -90%) scale(0.9)', opacity: 0 },
+    ],
+    { duration: 700, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' },
+  ).onfinish = () => heart.remove();
 }
 
 // ---------- Sheets ----------
@@ -1354,12 +1622,19 @@ const sheetY = new SpringValue(1, (v) => {
 let sheetOnClose = null;
 let sheetReturnFocus = null;
 
-function openSheet(content, label, onClose) {
+// Every sheet gets a bar that stays at the top: a grabber to drag it down, a close
+// button, and (optionally) a short title that shows once its own heading scrolls away.
+function openSheet(content, label, onClose, { title = '' } = {}) {
   const sheet = $('#sheet');
   sheetReturnFocus = document.activeElement;
-  sheet.innerHTML = '<div class="grabber" aria-hidden="true"></div>';
+  sheet.innerHTML = `<div class="sheet-bar">
+    <div class="grabber" aria-hidden="true"></div>
+    <div class="sheet-title" aria-hidden="true">${title}</div>
+    <button type="button" class="icon-btn sheet-x" data-sheet-close aria-label="Close"><i class="ph ph-x" aria-hidden="true"></i></button>
+  </div>`;
   sheet.setAttribute('aria-label', label);
   sheet.appendChild(content);
+  $('[data-sheet-close]', sheet).addEventListener('click', closeSheet);
   sheet.hidden = false;
   $('#scrim').hidden = false;
   sheet.scrollTop = 0;
@@ -1367,6 +1642,43 @@ function openSheet(content, label, onClose) {
   sheetY.to(0, { response: 0.42, precision: 0.001 });
   // Focus the sheet itself (so nothing looks pre-selected), unless a field asks for focus.
   setTimeout(() => (sheet.querySelector('[autofocus]') || sheet).focus({ preventScroll: true }), 60);
+}
+
+// Drag the sheet's bar down to dismiss it: follows the finger, then lets the
+// release velocity decide (a flick closes it even from a short drag).
+function initSheetDrag() {
+  const sheet = $('#sheet');
+  let drag = null;
+  sheet.addEventListener('pointerdown', (e) => {
+    if (!e.target.closest('.sheet-bar') || e.target.closest('button') || e.button > 0) return;
+    drag = { y0: e.clientY, h: sheet.offsetHeight, history: [[e.timeStamp, e.clientY]], id: e.pointerId };
+    sheet.setPointerCapture(e.pointerId);
+    sheetY.stop();
+  });
+  sheet.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dy = e.clientY - drag.y0;
+    const px = dy < 0 ? rubberband(dy, drag.h) : dy;
+    sheetY.value = px / drag.h;
+    sheetY.onUpdate(sheetY.value);
+    drag.history.push([e.timeStamp, e.clientY]);
+    if (drag.history.length > 5) drag.history.shift();
+  });
+  const end = (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const [[t0, y0]] = drag.history;
+    const [t1, y1] = drag.history[drag.history.length - 1];
+    const v = t1 > t0 ? ((y1 - y0) / (t1 - t0)) * 1000 : 0; // px/s
+    const landing = sheetY.value * drag.h + project(v);
+    const h = drag.h;
+    drag = null;
+    if (landing > h * 0.4) {
+      sheetY.velocity = v / h;
+      closeSheet();
+    } else sheetY.to(0, { response: 0.36, damping: 0.85, velocity: v / h, precision: 0.001 });
+  };
+  sheet.addEventListener('pointerup', end);
+  sheet.addEventListener('pointercancel', end);
 }
 
 function closeSheet() {
@@ -1384,23 +1696,85 @@ function closeSheet() {
   });
 }
 
+// A profile reads like a few different things, not one list of identical cards:
+// their headline answer, what you share, where they sit on each scale, the
+// options they picked from, and a timeline of the daily questions.
 function openProfileOf(c) {
-  const prompts = profilePrompts(c);
+  const live = !state.round.over;
+  const all = profilePrompts(c);
+  const signup = all.filter((p) => !p.q.day);
+  const daily = all.filter((p) => p.q.day).sort((a, b) => b.q.day - a.q.day);
+  const hero = signup.find((p) => p.q.id === 'intent') || signup[0];
+  const rest = signup.filter((p) => p !== hero);
+  const shared = rest.filter((p) => p.same);
+  const other = rest.filter((p) => !p.same);
   const why = c.why || [];
   const watch = c.watch || [];
+  const name = c.identity ? c.identity.name : c.alias;
+  const mine = (p) => state.me.answers?.[p.q.id];
+
+  // Tappable while the round runs (reply to it in the chat); plain text after.
+  const answer = (p, cls, inner) =>
+    live
+      ? `<button type="button" class="${cls}" data-quote="${p.q.id}" aria-label="Reply to ${esc(name)}: ${esc(p.q.prompt)} ${esc(p.label)}">${inner}<span class="reply" aria-hidden="true"><i class="ph ph-arrow-bend-up-left"></i></span></button>`
+      : `<div class="${cls}">${inner}</div>`;
+  const sameTag = '<span class="same"><i class="ph-fill ph-heart" aria-hidden="true"></i> You said this too</span>';
+
+  const heroHtml = hero
+    ? answer(hero, 'ans ans-hero', `<span class="q">${esc(hero.q.prompt)}</span><span class="a">${esc(hero.label)}</span>${hero.same ? sameTag : ''}`)
+    : '';
+
+  const sharedHtml = shared.length
+    ? `<section class="ans-shared" aria-label="You both said">
+        <h3 class="ans-head"><i class="ph-fill ph-heart" aria-hidden="true"></i> You both said</h3>
+        ${shared.map((p) => answer(p, 'ans ans-row', `<span class="q">${esc(p.q.prompt)}</span><span class="a">${esc(p.label)}</span>`)).join('')}
+      </section>`
+    : '';
+
+  const scaleHtml = (p) => {
+    const theirs = c.answers[p.q.id];
+    const you = mine(p);
+    const at = (v) => `${(v / 4) * 100}%`;
+    return answer(p, 'ans ans-scale', `<span class="q">${esc(p.q.prompt)}</span>
+      <span class="a">${esc(p.label)}</span>
+      <span class="track" role="img" aria-label="${esc(name)}: ${esc(p.label)}${you !== undefined ? `. You: ${esc(answerLabel(p.q, you))}` : ''}">
+        ${you !== undefined ? `<span class="dot you" style="left:${at(you)}"><span>You</span></span>` : ''}
+        <span class="dot them" style="left:${at(theirs)}"></span>
+      </span>
+      <span class="ends" aria-hidden="true"><span>${esc(p.q.low)}</span><span>${esc(p.q.high)}</span></span>`);
+  };
+  const choiceHtml = (p) => {
+    const theirs = c.answers[p.q.id];
+    const you = mine(p);
+    return answer(p, 'ans ans-choice', `<span class="q">${esc(p.q.prompt)}</span>
+      <span class="opts">${p.q.options
+        .map((o, i) => `<span class="opt${i === theirs ? ' theirs' : ''}"${i === theirs ? ` aria-label="${esc(name)}: ${esc(o)}"` : ''}>${esc(o)}${i === you && i !== theirs ? '<small>You</small>' : ''}</span>`)
+        .join('')}</span>`);
+  };
+
+  const dailyHtml = daily.length
+    ? `<section class="ans-daily" aria-label="Daily questions">
+        <h3 class="ans-head">Daily questions</h3>
+        <ol>${daily
+          .map((p) => `<li>${answer(p, 'ans ans-day', `<span class="day tabular">Day ${p.q.day}</span><span class="q">${esc(p.q.prompt)}</span><span class="a">${esc(p.label)}${p.same ? ' <i class="ph-fill ph-heart same-mark" aria-label="You said this too"></i>' : ''}</span>`)}</li>`)
+          .join('')}</ol>
+      </section>`
+    : '';
+
   const el = document.createElement('div');
-  el.className = 'step';
+  el.className = 'step profile';
   el.innerHTML = `
     <div class="profile-head">${auraHtml(c, 'xl')}<div class="min-w-0">
-      <h2>${c.identity ? esc(c.identity.name) : esc(c.alias)}</h2>
+      <h2>${esc(name)}</h2>
       <div class="muted">${c.identity ? `${esc(c.alias)}${c.identity.handle ? `, ${esc(c.identity.handle)}` : ''}` : `${c.score}% compatible. Not their real name: that comes at the reveal`}</div>
     </div></div>
-    ${why.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Why you matched</div><div class="common">${why.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}</div></div>` : ''}
-    ${watch.length ? `<div><div class="label" style="margin-bottom: 0.6rem">Worth talking about</div><div class="common">${watch.map((t) => `<span class="chip chip-quiet">${esc(t)}</span>`).join('')}</div></div>` : ''}
-    <div class="prompts">${prompts.map((p) => (state.round.over ? `<div class="prompt"><span class="q">${esc(p.q.prompt)}</span><span class="a">${esc(p.label)}</span></div>` : promptButton(p))).join('')}</div>
-    ${keepButtonHtml(c, 'md btn-block')}
-    <button class="btn btn-ghost btn-md btn-block" data-close>Close</button>`;
-  $('[data-close]', el).addEventListener('click', closeSheet);
+    ${why.length || watch.length ? `<div class="common">${why.map((t) => `<span class="chip">${esc(t)}</span>`).join('')}${watch.map((t) => `<span class="chip chip-quiet"><i class="ph ph-chat-circle-dots" aria-hidden="true"></i> ${esc(t)}</span>`).join('')}</div>` : ''}
+    ${heroHtml}
+    ${sharedHtml}
+    ${other.length ? `<section class="ans-more" aria-label="More about ${esc(name)}"><h3 class="ans-head">More about ${esc(name)}</h3>${other.map((p) => (p.q.type === 'scale' ? scaleHtml(p) : choiceHtml(p))).join('')}</section>` : ''}
+    ${dailyHtml}
+    ${live ? '<p class="profile-hint muted">Tap an answer to reply to it.</p>' : ''}
+    ${keepButtonHtml(c, 'md btn-block')}`;
   el.addEventListener('click', (e) => {
     if (e.target.closest('[data-keep]')) closeSheet();
     const p = e.target.closest('[data-quote]');
@@ -1408,7 +1782,17 @@ function openProfileOf(c) {
     closeSheet();
     setQuoting(p.dataset.quote);
   });
-  openSheet(el, `Answers from ${c.alias}`);
+  openSheet(el, `Answers from ${c.alias}`, null, { title: `${auraHtml(c)}<span>${esc(name)}</span>` });
+  // Show the name in the bar once the big heading has scrolled under it.
+  const sheet = $('#sheet');
+  const bar = $('.sheet-bar', sheet);
+  new IntersectionObserver(
+    ([entry], obs) => {
+      if (sheet.hidden || !el.isConnected) return obs.disconnect();
+      bar.classList.toggle('titled', !entry.isIntersecting);
+    },
+    { root: sheet, rootMargin: `-${bar.offsetHeight}px 0px 0px 0px` },
+  ).observe($('h2', el));
 }
 
 // Answer one or more questions in a sheet. `onDone` runs after saving (by default: close).
@@ -1670,7 +2054,9 @@ document.addEventListener('click', (e) => {
   document.querySelectorAll('#messages .msg.show').forEach((el) => el !== tapped && el.classList.remove('show'));
   if (tapped && matchMedia('(hover: none)').matches) tapped.classList.toggle('show');
   // Close the emoji panel when clicking anywhere else.
-  if (!e.target.closest('#emoji-panel, .emoji-btn') && !$('#emoji-panel')?.hidden) toggleEmoji(false);
+  // (By the event's path: a tapped tone button is already gone after the panel redraws.)
+  const inPanel = e.composedPath().some((el) => el.id === 'emoji-panel' || el.classList?.contains('emoji-btn'));
+  if (!inPanel && !$('#emoji-panel')?.hidden) toggleEmoji(false);
   const action = e.target.closest('[data-action]')?.dataset.action;
   switch (action) {
     case 'start':
@@ -1726,6 +2112,7 @@ document.addEventListener('click', (e) => {
 });
 
 $('#scrim').addEventListener('click', closeSheet);
+initSheetDrag();
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !$('#sheet').hidden) return closeSheet();

@@ -206,6 +206,15 @@ p { text-wrap: pretty; }
 
 /* ---------- Message rows, replies, emoji ---------- */
 .msg { display: flex; align-items: center; gap: 0.3rem; max-width: min(85%, 36rem); position: relative; touch-action: pan-y; }
+/* Touch: press and hold sinks the bubble, then opens reactions; double-tap pops a heart.
+   cursor: pointer makes iOS Safari deliver taps on messages to the page. */
+.msg .bubble { position: relative; transition: transform 260ms var(--ease); }
+.msg.pressing .bubble { transform: scale(0.96); transition-duration: 420ms; }
+.heart-burst { position: absolute; left: 50%; top: 50%; font-size: 2.4rem; line-height: 1; pointer-events: none; filter: drop-shadow(0 4px 10px rgb(0 0 0 / 0.18)); }
+@media (hover: none) {
+  #messages .msg { cursor: pointer; -webkit-touch-callout: none; }
+  #messages .bubble { -webkit-user-select: none; user-select: none; }
+}
 .msg.me { justify-self: end; flex-direction: row-reverse; }
 .msg.them { justify-self: start; }
 .bwrap { position: relative; min-width: 0; max-width: 100%; display: grid; }
@@ -284,12 +293,40 @@ p { text-wrap: pretty; }
 .emoji-btn[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); }
 .emoji-panel {
   position: absolute; left: 1rem; right: 1rem; bottom: calc(100% - 0.25rem); z-index: 6;
-  max-width: 24rem; max-height: 17rem; overflow-y: auto; overscroll-behavior: contain;
-  background: var(--surface); border-radius: 22px; box-shadow: var(--shadow-lg); padding: 0.6rem 0.6rem 0.75rem;
+  max-width: 24rem; height: min(22rem, 58dvh); display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  background: var(--surface); border-radius: 22px; box-shadow: var(--shadow-lg); overflow: hidden;
 }
-.emoji-section + .emoji-section { margin-top: 0.4rem; }
-.emoji-label { font-size: 0.75rem; font-weight: 700; color: var(--muted); padding: 0.35rem 0.4rem; position: sticky; top: -0.6rem; background: var(--surface); }
-.emoji-grid { display: grid; grid-template-columns: repeat(8, 1fr); }
+.emoji-panel[hidden] { display: none; }
+.emoji-top { display: flex; gap: 0.4rem; align-items: center; padding: 0.6rem 0.6rem 0.3rem; position: relative; }
+.emoji-search {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.4rem; height: 2.25rem; padding: 0 0.7rem;
+  border-radius: 12px; background: var(--surface-2); color: var(--muted);
+}
+.emoji-search input {
+  flex: 1; min-width: 0; border: 0; background: transparent; color: var(--text); font: inherit; font-size: 1rem; padding: 0; outline: none;
+}
+.emoji-search input::-webkit-search-cancel-button { cursor: pointer; }
+.emoji-search:focus-within { box-shadow: 0 0 0 1.5px color-mix(in oklab, var(--accent) 60%, transparent); }
+.emoji-tone { width: 2.25rem; height: 2.25rem; flex: none; border: 0; border-radius: 12px; background: var(--surface-2); font-family: var(--emoji); font-size: 1.2rem; cursor: pointer; }
+.tone-pick {
+  position: absolute; right: 0.6rem; top: calc(100% - 0.1rem); z-index: 2; display: flex; gap: 0.1rem; padding: 0.3rem;
+  background: var(--surface); border-radius: 16px; box-shadow: var(--shadow-lg);
+}
+.tone-pick .emoji { width: 2.2rem; aspect-ratio: 1; font-size: 1.25rem; }
+.tone-pick .emoji[aria-pressed="true"] { background: var(--accent-soft); }
+.emoji-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 0 0.5rem 0.4rem; }
+.emoji-section + .emoji-section { margin-top: 0.25rem; }
+.emoji-label { margin: 0; font-size: 0.75rem; font-weight: 700; color: var(--muted); padding: 0.45rem 0.4rem 0.3rem; position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(2.4rem, 1fr)); }
+.emoji-empty { margin: 0; padding: 1.5rem 0.5rem; text-align: center; color: var(--muted); font-size: 0.875rem; }
+.emoji-results { padding-top: 0.3rem; }
+.emoji-cats { display: flex; justify-content: space-between; gap: 0.1rem; padding: 0.3rem 0.5rem 0.45rem; border-top: 1px solid var(--line); }
+.emoji-cats button {
+  flex: 1; height: 2rem; border: 0; border-radius: 10px; background: transparent; color: var(--muted); font-size: 1.1rem;
+  display: grid; place-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.emoji-cats button[aria-current="true"] { color: var(--accent); background: var(--accent-soft); }
+.emoji-cats[inert] { opacity: 0.4; }
 .emoji {
   font-family: var(--emoji); font-size: 1.45rem; line-height: 1; aspect-ratio: 1; border: 0; background: transparent;
   border-radius: 10px; cursor: pointer; transition: background-color 120ms, transform 120ms ease-out;
@@ -636,13 +673,34 @@ button.prompt .reply {
   max-height: calc(100dvh - 2rem); overflow-y: auto; overscroll-behavior: contain;
   background: var(--bg); box-shadow: var(--shadow-lg);
   border-radius: 28px 28px 0 0;
-  padding: 0.5rem 1.5rem calc(1.75rem + env(safe-area-inset-bottom));
+  padding: 0 1.5rem calc(1.75rem + env(safe-area-inset-bottom));
   transform: translate(-50%, 100%);
 }
 .sheet > * { min-width: 0; }
 .sheet:focus { outline: none; }
-.sheet .grabber { width: 2.25rem; height: 5px; border-radius: 999px; background: var(--line); margin: 0.25rem auto 1rem; }
-.sheet .step { padding-top: 0.25rem; }
+/* The bar stays put while the sheet scrolls: grabber, close, and a title once the heading is gone. */
+.sheet-bar {
+  position: sticky; top: 0; z-index: 3; margin: 0 -1.5rem 0.5rem; padding: 0.95rem 0.75rem 0.35rem 1.5rem;
+  display: flex; align-items: center; gap: 0.75rem; min-height: 3.6rem;
+  background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(180%); backdrop-filter: blur(20px) saturate(180%);
+  cursor: grab; touch-action: none; user-select: none;
+  box-shadow: 0 1px 0 transparent; transition: box-shadow 200ms;
+}
+.sheet-bar.titled { box-shadow: 0 1px 0 var(--line); }
+.sheet .grabber { position: absolute; top: 0.45rem; left: 50%; translate: -50% 0; width: 2.25rem; height: 5px; border-radius: 999px; background: color-mix(in oklab, var(--text) 18%, transparent); }
+.sheet-title {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 0.6rem;
+  font-family: var(--font-display); font-weight: 700; font-size: 1.0625rem; letter-spacing: -0.01em;
+  opacity: 0; translate: 0 6px; transition: opacity 220ms var(--ease), translate 320ms var(--ease);
+}
+.sheet-title span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-title .aura { width: 1.9rem; height: 1.9rem; font-size: 0.8rem; }
+.sheet-bar.titled .sheet-title { opacity: 1; translate: 0 0; }
+.sheet-x { margin-left: auto; width: 2.25rem; height: 2.25rem; font-size: 1.1rem; background: var(--surface-2); color: var(--muted); cursor: pointer; }
+.sheet-x:hover { background: color-mix(in oklab, var(--surface-2) 80%, var(--text)); color: var(--text); }
+.sheet .step { padding-top: 0; }
+@media (prefers-reduced-transparency: reduce) { .sheet-bar { background: var(--bg); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+@media (prefers-reduced-motion: reduce) { .sheet-title { translate: none; transition: opacity 150ms; } }
 .profile-head { display: flex; gap: 1rem; align-items: center; }
 .profile-head h2 { font-size: 1.6rem; }
 .common { display: flex; flex-wrap: wrap; gap: 0.4rem; }
@@ -650,6 +708,71 @@ button.prompt .reply {
 .chip-quiet { background: var(--surface-2); color: var(--text); font-weight: 560; }
 .prompts { display: grid; gap: 0.6rem; }
 .sheet .prompt { background: var(--surface); }
+.chip i { vertical-align: -0.1em; }
+
+/* ---------- Profile: answers in a few different shapes ---------- */
+.profile { gap: 1.25rem; }
+.ans { position: relative; display: grid; gap: 0.3rem; width: 100%; text-align: left; border: 0; font: inherit; color: inherit; -webkit-tap-highlight-color: transparent; }
+button.ans { cursor: pointer; transition: transform 140ms ease-out, background-color 200ms, box-shadow 200ms var(--ease); }
+button.ans:active { transform: scale(0.985); }
+.ans .q { font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.ans .a { font-weight: 700; }
+.ans .reply {
+  position: absolute; right: 0.9rem; top: 0.9rem; width: 2rem; height: 2rem; border-radius: 999px;
+  display: grid; place-items: center; font-size: 0.95rem; color: var(--accent); background: var(--accent-soft);
+  opacity: 0.85;
+}
+button.ans .q, button.ans-hero .a { padding-right: 2.5rem; }
+.ans-head { margin: 0 0 0.15rem; font-size: 0.875rem; font-weight: 700; display: flex; align-items: center; gap: 0.35rem; }
+
+/* Their headline answer: the one loud card. */
+.ans-hero { background: var(--accent); color: var(--accent-ink); border-radius: var(--r-card); padding: 1.3rem 1.35rem 1.45rem; gap: 0.5rem; box-shadow: 0 14px 40px color-mix(in oklab, var(--accent) 28%, transparent); }
+.ans-hero .q { color: color-mix(in oklab, var(--accent-ink) 78%, transparent); }
+.ans-hero .a { font-family: var(--font-display); font-size: clamp(1.75rem, 7vw, 2.15rem); line-height: 1.05; letter-spacing: -0.03em; }
+.ans-hero .same { display: inline-flex; gap: 0.3rem; align-items: center; font-size: 0.75rem; font-weight: 650; }
+.ans-hero .reply { background: color-mix(in oklab, var(--accent-ink) 18%, transparent); color: var(--accent-ink); }
+
+/* What you share: one tinted panel of compact rows. */
+.ans-shared { background: var(--accent-soft); border-radius: var(--r-card); padding: 1rem 0.5rem 0.4rem; display: grid; }
+.ans-shared .ans-head { color: var(--accent); padding: 0 0.75rem 0.25rem; }
+.ans-row { background: transparent; padding: 0.7rem 0.75rem 0.8rem; border-radius: 16px; }
+.ans-row + .ans-row::before { content: ""; position: absolute; left: 0.75rem; right: 0.75rem; top: 0; height: 1px; background: color-mix(in oklab, var(--accent) 16%, transparent); }
+.ans-row .a { font-size: 1.0625rem; }
+.ans-row .reply { top: 50%; translate: 0 -50%; background: transparent; }
+button.ans-row:hover { background: color-mix(in oklab, var(--accent) 7%, transparent); }
+
+.ans-more { display: grid; gap: 0.6rem; }
+.ans-scale, .ans-choice { background: var(--surface); border-radius: 20px; padding: 1rem 1.1rem 1.1rem; box-shadow: var(--shadow-sm); }
+button.ans-scale:hover, button.ans-choice:hover { box-shadow: var(--shadow); }
+
+/* A scale shows where they sit (and where you do). */
+.ans-scale .a { font-family: var(--font-display); font-size: 1.2rem; letter-spacing: -0.015em; line-height: 1.2; }
+.ans-scale .track { position: relative; height: 1.5rem; margin: 0.65rem 0.5rem 0; }
+.ans-scale .track::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 4px; translate: 0 -50%; border-radius: 999px; background: var(--surface-2); }
+.ans-scale .dot { position: absolute; top: 50%; translate: -50% -50%; border-radius: 999px; }
+.ans-scale .dot.them { width: 1.05rem; height: 1.05rem; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); }
+.ans-scale .dot.you { width: 1.05rem; height: 1.05rem; border: 2px solid var(--muted); background: var(--surface); }
+.ans-scale .dot.you span { position: absolute; bottom: 120%; left: 50%; translate: -50% 0; font-size: 0.6875rem; font-weight: 650; color: var(--muted); }
+.ans-scale .ends { display: flex; justify-content: space-between; gap: 1rem; font-size: 0.75rem; color: var(--muted); }
+.ans-scale .ends span:last-child { text-align: right; }
+
+/* A choice shows what they picked from. */
+.ans-choice .opts { display: flex; flex-wrap: wrap; gap: 0.35rem; margin-top: 0.35rem; }
+.ans-choice .opt { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.75rem; border-radius: 999px; font-size: 0.875rem; font-weight: 560; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--line); }
+.ans-choice .opt.theirs { color: var(--bg); font-weight: 700; background: var(--text); box-shadow: none; }
+.ans-choice .opt small { font-size: 0.6875rem; font-weight: 650; color: var(--muted); }
+
+/* Daily questions: a dated timeline, no cards. */
+.ans-daily ol { list-style: none; margin: 0.4rem 0 0; padding: 0; position: relative; }
+.ans-daily ol::before { content: ""; position: absolute; left: 0.3rem; top: 0.6rem; bottom: 0.6rem; width: 2px; border-radius: 2px; background: var(--line); }
+.ans-day { background: transparent; padding: 0.55rem 0.5rem 0.75rem 1.5rem; border-radius: 14px; }
+.ans-day::before { content: ""; position: absolute; left: 0.05rem; top: 0.95rem; width: 0.55rem; height: 0.55rem; border-radius: 999px; background: var(--bg); box-shadow: 0 0 0 2px var(--muted); }
+.ans-day .day { font-size: 0.75rem; font-weight: 700; color: var(--accent); }
+.ans-day .a { font-size: 1rem; }
+.ans-day .same-mark { color: var(--accent); font-size: 0.85em; vertical-align: -0.05em; }
+.ans-day .reply { top: 50%; translate: 0 -50%; background: transparent; }
+button.ans-day:hover { background: var(--surface-2); }
+.profile-hint { margin: -0.4rem 0 0; font-size: 0.8125rem; text-align: center; }
 
 .reveal-list { display: grid; gap: 0.75rem; }
 .reveal-card { display: grid; grid-template-columns: auto 1fr; gap: 1rem; align-items: center; padding: 1rem; border-radius: 22px; background: var(--surface); box-shadow: var(--shadow-sm); }
@@ -711,5 +834,5 @@ button.prompt .reply {
 }
 @media (prefers-contrast: more) {
   :root { --line: rgb(28 26 28 / 0.35); --muted: #3d383c; }
-  .option, .prompt, .bubble.them { border: 1.5px solid var(--line); }
+  .option, .prompt, .bubble.them, .ans-scale, .ans-choice { border: 1.5px solid var(--line); }
 }

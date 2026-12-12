@@ -6,6 +6,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const zlib = require('zlib');
 const crypto = require('crypto');
 const { createCore } = require('./lib/core');
 
@@ -82,7 +83,10 @@ const MIME = {
   '.woff': 'font/woff',
   '.ttf': 'font/ttf',
   '.svg': 'image/svg+xml',
+  '.json': 'application/json; charset=utf-8',
 };
+// Text files are gzipped when the browser accepts it (the emoji list shrinks to about a third).
+const COMPRESSIBLE = new Set(['.html', '.css', '.js', '.json', '.svg']);
 const STATIC_ROOTS = [
   ['/vendor/phosphor-fill/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'fill')],
   ['/vendor/phosphor/', path.join(__dirname, 'node_modules', '@phosphor-icons', 'web', 'src', 'regular')],
@@ -97,8 +101,15 @@ function serveStatic(req, res, pathname) {
     const file = path.join(root, path.normalize(rel));
     if (!file.startsWith(root)) break;
     if (fs.existsSync(file) && fs.statSync(file).isFile()) {
-      res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' });
-      return fs.createReadStream(file).pipe(res);
+      const ext = path.extname(file);
+      const gzip = COMPRESSIBLE.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        Vary: 'Accept-Encoding',
+        ...(gzip ? { 'Content-Encoding': 'gzip' } : {}),
+      });
+      const stream = fs.createReadStream(file);
+      return gzip ? stream.pipe(zlib.createGzip()).pipe(res) : stream.pipe(res);
     }
   }
   // Single-page app: unknown non-API paths get the app shell.
